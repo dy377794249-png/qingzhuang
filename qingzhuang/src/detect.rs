@@ -57,7 +57,7 @@ pub fn find_match<'a>(apps: &'a [InstalledInfo], d: &Detect) -> Option<&'a Insta
 
 /// 绿色软件（portable）不走注册表，看落地目录里的 exe 在不在
 pub fn portable_installed(paths: &Paths, item: &Item) -> Option<std::path::PathBuf> {
-    let dir = paths.portable_dir(&item.id);
+    let dir = paths.portable_dir_for(item);
     let entries = std::fs::read_dir(&dir).ok()?;
     for e in entries.flatten() {
         let p = e.path();

@@ -1,7 +1,7 @@
 use crate::comps::{self, CompItem};
 use crate::detect;
 use crate::install::{self, Ev, Phase};
-use crate::model::{Config, InstalledInfo, Item, Manifest, Paths, APP_NAME, APP_TITLE, BUILTIN_COMPONENTS, BUILTIN_MANIFEST, VERSION};
+use crate::model::{normalize_windows_path, Config, InstalledInfo, Item, Manifest, Paths, APP_NAME, APP_TITLE, BUILTIN_COMPONENTS, BUILTIN_MANIFEST, DEFAULT_INSTALL_DIR, VERSION};
 use crate::net;
 use eframe::egui;
 use egui::{Align2, Color32, FontFamily, FontId, Rect, Response, RichText, Rounding, Sense, Stroke, Ui, Vec2};
@@ -111,7 +111,9 @@ pub fn run() {
     // 可选命令行参数（隐藏的调试/自检用途）：
     //   --screenshot <a.bmp>   渲染就绪后把界面写成 BMP 并退出
     //   --tab comps|settings   以指定页面启动
+    //   --shot-prompt <id>     以指定软件的「安装确认弹窗」状态启动（仅配合截图做界面回归）
     let mut shot: Option<String> = None;
+    let mut shot_prompt: Option<String> = None;
     let mut start_tab = Tab::Apps;
     let mut start_settings = false;
     let args: Vec<String> = std::env::args().collect();
@@ -128,6 +130,10 @@ pub fn run() {
                     "settings" => start_settings = true,
                     _ => {}
                 }
+                i += 1;
+            }
+            "--shot-prompt" if i + 1 < args.len() => {
+                shot_prompt = Some(args[i + 1].clone());
                 i += 1;
             }
             _ => {}
@@ -147,7 +153,7 @@ pub fn run() {
         "qingzhuang",
         options,
         Box::new(move |cc| {
-            Ok(Box::new(App::new(cc, start_tab, start_settings, shot.clone())))
+            Ok(Box::new(App::new(cc, start_tab, start_settings, shot.clone(), shot_prompt.clone())))
         }),
     );
 }
@@ -208,6 +214,12 @@ struct Toast {
     born: Instant,
 }
 
+#[derive(Clone)]
+struct InstallPrompt {
+    item: Item,
+    dir: String,
+}
+
 struct Shot {
     path: String,
     born: Instant,
@@ -232,6 +244,9 @@ pub struct App {
     toast: Option<Toast>,
     settings_open: bool,
     url_edit: String,
+    install_dir_edit: String,
+    dir_status: String,
+    install_prompt: Option<InstallPrompt>,
     remote_status: String,
     remote_loading: bool,
     // 精简组件
@@ -246,7 +261,7 @@ pub struct App {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, start_tab: Tab, start_settings: bool, shot: Option<String>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, start_tab: Tab, start_settings: bool, shot: Option<String>, shot_prompt: Option<String>) -> Self {
         setup_fonts(&cc.egui_ctx);
         let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals = egui::Visuals::light();
@@ -257,9 +272,15 @@ impl App {
         style.spacing.scroll = egui::style::ScrollStyle::thin();
         cc.egui_ctx.set_style(style);
 
-        let paths = Paths::new();
-        paths.ensure();
+        let mut paths = Paths::new();
         let cfg = paths.load_config();
+        let applied = paths.set_install_dir(&cfg.install_dir);
+        paths.ensure();
+        let dir_status = if applied {
+            String::new()
+        } else {
+            format!("设置的位置建不出来（盘符不存在或没权限），已临时改用 {}", paths.data_root.display())
+        };
 
         let builtin: Manifest = serde_json::from_str(BUILTIN_MANIFEST).unwrap_or(Manifest { schema: 1, updated: String::new(), items: Vec::new() });
         let builtin_items = builtin.items.clone();
@@ -285,6 +306,9 @@ impl App {
             toast: None,
             settings_open: start_settings,
             url_edit: cfg.manifest_url.clone(),
+            install_dir_edit: cfg.install_dir.clone(),
+            dir_status,
+            install_prompt: None,
             remote_status: String::new(),
             remote_loading: false,
             comp_items,
@@ -296,6 +320,12 @@ impl App {
             shot: shot.map(|path| Shot { path, born: Instant::now(), requested: false }),
             pending_rescan: None,
         };
+        if let Some(id) = shot_prompt {
+            if let Some(it) = app.items.iter().find(|i| i.id == id).cloned() {
+                let dir = app.paths.app_dir(&it).to_string_lossy().to_string();
+                app.install_prompt = Some(InstallPrompt { item: it, dir });
+            }
+        }
         app.rescan();
         app.start_comp_scan();
         if app.cfg.use_remote && !app.cfg.manifest_url.trim().is_empty() {
@@ -334,50 +364,82 @@ impl App {
         let tx = self.tx.clone();
         let cands = net::manifest_candidates(&url);
         std::thread::spawn(move || {
-            // 候选地址各开一个线程并发拉，谁先成功用谁；全部失败才报错
-            let (done_tx, done_rx) = channel::<Result<String, String>>();
-            for u in cands {
+            // 候选地址各开一个线程并发拉：
+            //   - 新鲜源（api.github.com / raw.githubusercontent.com / gh-proxy 回源）谁先成功立刻用；
+            //   - jsDelivr 这类 CDN 可能缓存旧清单，先到先存着当兜底，再等最多 1.8 秒看新鲜源有没有回来。
+            let (done_tx, done_rx) = channel::<(usize, Result<String, String>)>();
+            let n = cands.len();
+            for (idx, u) in cands.into_iter().enumerate() {
                 let t = done_tx.clone();
                 std::thread::spawn(move || {
                     let r = net::get_text(&u);
-                    let _ = t.send(r);
+                    let _ = t.send((idx, r));
                 });
             }
             drop(done_tx);
+            let is_cached_cdn = |idx: usize| idx == 2 || idx == 3 || idx == 4;
+            let mut mirror: Option<String> = None;
+            let mut deadline: Option<Instant> = None;
             let mut last = String::from("没有可用的候选地址");
-            for r in done_rx {
-                match r {
-                    Ok(t) => {
-                        let _ = tx.send(Ev::RemoteManifest(Ok(t)));
-                        return;
+            let mut got = 0usize;
+            while got < n {
+                let wait = match deadline {
+                    Some(d) => d.saturating_duration_since(Instant::now()),
+                    None => Duration::from_secs(12),
+                };
+                if wait.is_zero() {
+                    break;
+                }
+                match done_rx.recv_timeout(wait) {
+                    Ok((idx, r)) => {
+                        got += 1;
+                        match r {
+                            Ok(t) if !is_cached_cdn(idx) => {
+                                let _ = tx.send(Ev::RemoteManifest(Ok(t)));
+                                return;
+                            }
+                            Ok(t) => {
+                                if mirror.is_none() {
+                                    mirror = Some(t);
+                                    deadline = Some(Instant::now() + Duration::from_millis(1800));
+                                }
+                            }
+                            Err(e) => last = e,
+                        }
                     }
-                    Err(e) => last = e,
+                    Err(_) => break, // 等新鲜源超时 / 全部通道关闭
                 }
             }
-            let _ = tx.send(Ev::RemoteManifest(Err(last)));
+            match mirror {
+                Some(t) => {
+                    let _ = tx.send(Ev::RemoteManifest(Ok(t)));
+                }
+                None => {
+                    let _ = tx.send(Ev::RemoteManifest(Err(last)));
+                }
+            }
         });
     }
 
     fn apply_remote(&mut self, text: &str) {
         match serde_json::from_str::<Manifest>(text) {
             Ok(remote) if !remote.items.is_empty() => {
-                let mut merged = self.builtin_items.clone();
-                for r in &remote.items {
-                    if let Some(pos) = merged.iter().position(|b| b.id == r.id) {
-                        merged[pos] = r.clone();
-                    } else {
-                        merged.push(r.clone());
-                    }
-                }
-                let n = merged.iter().filter(|i| i.is_verified()).count();
+                // 远端仓库是唯一来源：仓库里删掉/下架的应用会同步消失，新增的会出现，地址与版本完全跟随仓库
+                let total = remote.items.len();
+                let n = remote.items.iter().filter(|i| i.is_verified()).count();
+                let dropped = total - n;
                 self.manifest_origin = format!("远端清单 · {}", if remote.updated.is_empty() { "已同步" } else { &remote.updated });
-                self.set_items(merged);
-                self.remote_status = format!("远端清单已生效（{n} 条可用）");
-                self.toast("远端清单已更新", true);
+                self.set_items(remote.items);
+                self.remote_status = if dropped > 0 {
+                    format!("远端清单已生效（{n} 条可用，{dropped} 条未通过校验已忽略）")
+                } else {
+                    format!("远端清单已生效（共 {n} 条）")
+                };
+                self.toast("软件清单已与仓库同步", true);
             }
             _ => {
-                self.remote_status = "远端返回的清单格式不对，继续使用内置清单".into();
-                self.toast("远端清单解析失败，沿用内置清单", false);
+                self.remote_status = "远端返回的清单格式不对，继续使用当前清单".into();
+                self.toast("远端清单解析失败，沿用当前清单", false);
             }
         }
         self.remote_loading = false;
@@ -389,7 +451,7 @@ impl App {
 
     // ---- 安装 / 卸载 -------------------------------------------------------
 
-    fn start_install(&mut self, items: Vec<Item>) {
+    fn start_install(&mut self, items: Vec<Item>, dir_override: Option<String>) {
         if items.is_empty() {
             return;
         }
@@ -401,7 +463,7 @@ impl App {
         }
         let ids: HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
         self.selected.retain(|id| !ids.contains(id));
-        install::install_queue(self.paths.clone(), items, self.tx.clone());
+        install::install_queue(self.paths.clone(), items, dir_override, self.tx.clone());
     }
 
     fn start_uninstall(&mut self, it: &Item) {
@@ -662,6 +724,7 @@ impl eframe::App for App {
         self.draw_sidebar(ctx);
         self.draw_main(ctx);
         self.draw_toast(ctx);
+        self.draw_install_prompt(ctx);
         self.draw_settings(ctx);
         self.handle_shot(ctx);
         if let Some(t) = self.pending_rescan {
@@ -1028,7 +1091,10 @@ impl App {
                 p.text(b.center(), Align2::CENTER_CENTER, "安装", bold_font(12.0), Color32::WHITE);
             }
             if resp.clicked() {
-                self.start_install(vec![it.clone()]);
+                self.install_prompt = Some(InstallPrompt {
+                    item: it.clone(),
+                    dir: self.paths.app_dir(it).to_string_lossy().to_string(),
+                });
             }
             btn_rect = Some(b);
         }
@@ -1077,7 +1143,7 @@ impl App {
             let go_rect = Rect::from_center_size(egui::pos2(rect.right() - 88.0, rect.center().y), Vec2::new(116.0, 34.0));
             let go_resp = paint_button(ui, go_rect, "一键安装", C_ACCENT, C_ACCENT_HOVER, Color32::WHITE, bold_font(13.0), "batch-go");
             if go_resp.clicked() && !picked.is_empty() {
-                self.start_install(picked);
+                self.start_install(picked, None);
             }
         });
     }
@@ -1247,6 +1313,103 @@ impl App {
             });
     }
 
+    // ---- 单个安装前的确认弹窗：可改这一款的安装位置 ------------------------
+    fn draw_install_prompt(&mut self, ctx: &egui::Context) {
+        let Some(mut p) = self.install_prompt.clone() else { return };
+        let mut open = true;
+        let mut do_start = false;
+        let mut do_cancel = false;
+        let mut do_pick = false;
+        let mut do_default = false;
+
+        egui::Window::new(format!("安装 · {}", p.item.name))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(480.0)
+            .frame(egui::Frame::none().fill(C_CARD).rounding(Rounding::same(16.0)).inner_margin(egui::Margin::same(22.0)).stroke(sw(1.0, C_BORDER)))
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.label(RichText::new("安装位置").font(bold_font(14.0)).color(C_TEXT));
+                ui.add_space(2.0);
+                ui.label(RichText::new("绿色版会直接放进这个文件夹，官方安装包会尽量装到这里。").font(regular(12.0)).color(C_MUTED));
+                ui.add_space(8.0);
+                egui::Frame::none()
+                    .fill(Color32::from_rgb(0xF7, 0xF8, 0xFB))
+                    .rounding(Rounding::same(10.0))
+                    .stroke(sw(1.0, C_BORDER))
+                    .inner_margin(egui::Margin::symmetric(12.0, 9.0))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut p.dir)
+                                .frame(false)
+                                .hint_text(RichText::new(DEFAULT_INSTALL_DIR).color(C_FAINT).size(12.5))
+                                .font(FontId::proportional(12.5))
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if pill(ui, "更改位置…", C_ACCENT_SOFT, Color32::from_rgb(0xD9, 0xDF, 0xFF), C_ACCENT).clicked() {
+                        do_pick = true;
+                    }
+                    if pill(ui, "恢复默认位置", Color32::from_rgb(0xF1, 0xF2, 0xF6), Color32::from_rgb(0xE4, 0xE6, 0xEE), C_TEXT).clicked() {
+                        do_default = true;
+                    }
+                });
+                if !install::honors_dir(&p.item) || p.item.installer == "msi" {
+                    ui.add_space(8.0);
+                    let tip = if !install::honors_dir(&p.item) {
+                        "提示：这款软件的官方安装器不认自定义目录，仍会装到它自己的默认位置。"
+                    } else {
+                        "提示：MSI 安装包会尽量按这个目录安装，个别软件可能忽略。"
+                    };
+                    ui.label(RichText::new(tip).font(regular(11.5)).color(C_AMBER));
+                }
+                ui.add_space(12.0);
+                // 固定 32 高，避免 with_layout 在自动高度的窗口里把剩余高度全撑开
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 32.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if pill(ui, "开始安装", C_ACCENT, C_ACCENT_HOVER, Color32::WHITE).clicked() {
+                            do_start = true;
+                        }
+                        if pill(ui, "取消", Color32::from_rgb(0xF1, 0xF2, 0xF6), Color32::from_rgb(0xE4, 0xE6, 0xEE), C_TEXT).clicked() {
+                            do_cancel = true;
+                        }
+                    },
+                );
+            });
+
+        if do_pick {
+            if let Some(d) = install::pick_folder("选择安装位置") {
+                p.dir = normalize_windows_path(&d);
+            }
+        }
+        if do_default {
+            p.dir = self.paths.app_dir(&p.item).to_string_lossy().to_string();
+        }
+        if do_start {
+            let d = normalize_windows_path(&p.dir);
+            if d.is_empty() {
+                self.toast("安装位置不能为空", false);
+            } else {
+                self.install_prompt = None;
+                self.start_install(vec![p.item.clone()], Some(d));
+                return;
+            }
+        }
+        if do_cancel || !open {
+            self.install_prompt = None;
+            return;
+        }
+        if self.install_prompt.is_some() {
+            self.install_prompt = Some(p);
+        }
+    }
+
     // ---- 设置窗口 ---------------------------------------------------------
     fn draw_settings(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
@@ -1257,6 +1420,9 @@ impl App {
         let mut do_save_only = false;
         let mut do_reset = false;
         let mut do_open_cache = false;
+        let mut do_pick_dir = false;
+        let mut do_save_dir = false;
+        let mut do_reset_dir = false;
 
         egui::Window::new("设置")
             .open(&mut open)
@@ -1269,7 +1435,7 @@ impl App {
                 ui.set_width(520.0);
                 ui.label(RichText::new("清单仓库").font(bold_font(15.0)).color(C_TEXT));
                 ui.add_space(2.0);
-                ui.label(RichText::new("填 GitHub 仓库或 raw 地址，启动时自动拉取并按 id 合并；拉不到就用内置清单。").font(regular(12.0)).color(C_MUTED));
+                ui.label(RichText::new("填 GitHub 仓库或 raw 地址，启动时自动拉取；软件列表、下载地址和版本完全跟随仓库同步。").font(regular(12.0)).color(C_MUTED));
                 ui.add_space(8.0);
                 egui::Frame::none()
                     .fill(Color32::from_rgb(0xF7, 0xF8, 0xFB))
@@ -1305,10 +1471,49 @@ impl App {
                 ui.separator();
                 ui.add_space(10.0);
 
+                ui.label(RichText::new("安装位置").font(bold_font(15.0)).color(C_TEXT));
+                ui.add_space(2.0);
+                ui.label(RichText::new("以后安装的软件都放到这个文件夹（每款软件一个子文件夹），下载缓存也放在里面。").font(regular(12.0)).color(C_MUTED));
+                ui.add_space(8.0);
+                egui::Frame::none()
+                    .fill(Color32::from_rgb(0xF7, 0xF8, 0xFB))
+                    .rounding(Rounding::same(10.0))
+                    .stroke(sw(1.0, C_BORDER))
+                    .inner_margin(egui::Margin::symmetric(12.0, 9.0))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.install_dir_edit)
+                                .frame(false)
+                                .hint_text(RichText::new(DEFAULT_INSTALL_DIR).color(C_FAINT).size(12.5))
+                                .font(FontId::proportional(12.5))
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if pill(ui, "保存位置", C_ACCENT, C_ACCENT_HOVER, Color32::WHITE).clicked() {
+                        do_save_dir = true;
+                    }
+                    if pill(ui, "浏览…", C_ACCENT_SOFT, Color32::from_rgb(0xD9, 0xDF, 0xFF), C_ACCENT).clicked() {
+                        do_pick_dir = true;
+                    }
+                    if pill(ui, "恢复默认位置", Color32::from_rgb(0xF1, 0xF2, 0xF6), Color32::from_rgb(0xE4, 0xE6, 0xEE), C_TEXT).clicked() {
+                        do_reset_dir = true;
+                    }
+                });
+                ui.add_space(6.0);
+                if !self.dir_status.is_empty() {
+                    ui.label(RichText::new(&self.dir_status).font(regular(11.5)).color(C_MUTED));
+                }
+                ui.add_space(14.0);
+                ui.separator();
+                ui.add_space(10.0);
+
                 ui.label(RichText::new("存储位置").font(bold_font(15.0)).color(C_TEXT));
                 ui.add_space(4.0);
+                ui.label(RichText::new(format!("安装根目录：{}", self.paths.data_root.display())).font(regular(11.5)).color(C_MUTED));
                 ui.label(RichText::new(format!("下载缓存：{}", self.paths.cache().display())).font(regular(11.5)).color(C_MUTED));
-                ui.label(RichText::new(format!("绿色软件落地目录：{}", self.paths.apps().display())).font(regular(11.5)).color(C_MUTED));
+                ui.label(RichText::new(format!("配置与记录：{}", self.paths.root.display())).font(regular(11.5)).color(C_MUTED));
                 ui.add_space(6.0);
                 if pill(ui, "打开数据目录", Color32::from_rgb(0xF1, 0xF2, 0xF6), Color32::from_rgb(0xE4, 0xE6, 0xEE), C_TEXT).clicked() {
                     do_open_cache = true;
@@ -1323,6 +1528,33 @@ impl App {
                 });
             });
 
+        if do_pick_dir {
+            if let Some(d) = install::pick_folder("选择默认安装位置") {
+                self.install_dir_edit = normalize_windows_path(&d);
+            }
+        }
+        if do_reset_dir {
+            self.install_dir_edit = DEFAULT_INSTALL_DIR.to_string();
+            do_save_dir = true;
+        }
+        if do_save_dir {
+            let raw = self.install_dir_edit.trim().to_string();
+            let norm = normalize_windows_path(if raw.is_empty() { DEFAULT_INSTALL_DIR } else { &raw });
+            let applied = self.paths.set_install_dir(&norm);
+            self.paths.ensure();
+            // 没建成（盘符不存在/没权限）时不改写用户填的路径，只提示当前临时生效的位置
+            if applied {
+                self.cfg.install_dir = norm.clone();
+                self.install_dir_edit = norm;
+                self.dir_status = format!("已保存，后续安装都会放到 {}", self.paths.data_root.display());
+            } else {
+                self.cfg.install_dir = norm.clone();
+                self.dir_status = format!("这个位置建不出来（盘符不存在或没权限），已临时改用 {}", self.paths.data_root.display());
+            }
+            self.paths.save_config(&self.cfg);
+            self.rescan();
+            self.toast(if applied { "安装位置已更新" } else { "该位置不可用，已临时改用备用目录" }, applied);
+        }
         if do_save_fetch || do_save_only {
             self.cfg.manifest_url = self.url_edit.trim().to_string();
             self.cfg.use_remote = !self.cfg.manifest_url.is_empty();
@@ -1347,7 +1579,7 @@ impl App {
             self.remote_status = "已切回内置清单".into();
         }
         if do_open_cache {
-            let dir = self.paths.root.clone();
+            let dir = self.paths.data_root.clone();
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
         }

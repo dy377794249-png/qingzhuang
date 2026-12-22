@@ -26,10 +26,12 @@ fn run_selftest(report: &str) {
     use std::fmt::Write as _;
     use std::time::Instant;
     let mut out = String::new();
-    let paths = model::Paths::new();
+    let mut paths = model::Paths::new();
     paths.ensure();
     let _ = writeln!(out, "== QingZhuang {} selftest ==", model::VERSION);
     let _ = writeln!(out, "root: {}", paths.root.display());
+    let _ = writeln!(out, "default install dir ok: {} -> {}", paths.set_install_dir(model::DEFAULT_INSTALL_DIR), paths.data_root.display());
+    let _ = writeln!(out, "app dir sample: {}", paths.app_dir(&model::Item::default_sample()).display());
 
     match serde_json::from_str::<model::Manifest>(model::BUILTIN_MANIFEST) {
         Ok(m) => {
@@ -53,13 +55,17 @@ fn run_selftest(report: &str) {
                         // 顺带验证：绿色软件落地目录 + PowerShell 建桌面快捷方式，然后把痕迹清掉
                         match install::selftest_install_portable(&paths, it, &dest) {
                             Ok(m) => {
-                                let target = paths.portable_dir(&it.id).join("CopyBox.exe");
+                                let app_dir = paths.app_dir(it);
+                                let target = app_dir.join("CopyBox.exe");
                                 let lnk = model::Paths::desktop_dir().map(|d| d.join(format!("{}.lnk", it.name)));
                                 let ok_copy = target.exists();
                                 let ok_lnk = lnk.as_ref().map(|p| p.exists()).unwrap_or(false);
-                                let _ = writeln!(out, "portable test ok: {m}; exe_in_apps={ok_copy}; desktop_lnk={ok_lnk}");
+                                let recorded = paths.load_portable_map().get("copybox").cloned().unwrap_or_default();
+                                let ok_rec = recorded.eq_ignore_ascii_case(&app_dir.to_string_lossy());
+                                let _ = writeln!(out, "portable test ok: {m}; dir={}; exe_in_dir={ok_copy}; desktop_lnk={ok_lnk}; recorded={ok_rec}", app_dir.display());
                                 let _ = std::fs::remove_file(&dest);
-                                let _ = std::fs::remove_dir_all(paths.portable_dir(&it.id));
+                                let _ = std::fs::remove_dir_all(&app_dir);
+                                paths.forget_portable("copybox");
                                 if let Some(l) = lnk {
                                     let _ = std::fs::remove_file(l);
                                 }

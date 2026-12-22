@@ -86,14 +86,25 @@ pub fn run_elevated_job(paths: &Paths, tag: &str, job: &Job) -> Result<Option<i3
 // 软件中心：下载 → 安装
 // ---------------------------------------------------------------------------
 
-pub fn install_queue(paths: Paths, items: Vec<Item>, tx: Sender<Ev>) {
+pub fn install_queue(paths: Paths, items: Vec<Item>, dir_override: Option<String>, tx: Sender<Ev>) {
     std::thread::spawn(move || {
         paths.ensure();
         let mut ok_count = 0usize;
         let mut fail_count = 0usize;
+        // 单个安装时用户可以临时指定目录；批量安装走每款软件的默认目录
+        let target: Option<PathBuf> = dir_override.and_then(|d| {
+            let d = crate::model::normalize_windows_path(&d);
+            if d.is_empty() {
+                None
+            } else {
+                let p = PathBuf::from(d);
+                let _ = std::fs::create_dir_all(&p);
+                Some(p)
+            }
+        });
         for it in items {
             send(&tx, Ev::Started(it.id.clone()));
-            match install_one(&paths, &it, &tx) {
+            match install_one(&paths, &it, target.as_deref(), &tx) {
                 Ok(msg) => {
                     ok_count += 1;
                     send(&tx, Ev::Done { id: it.id.clone(), ok: true, message: msg });
@@ -113,7 +124,31 @@ pub fn install_queue(paths: Paths, items: Vec<Item>, tx: Sender<Ev>) {
     });
 }
 
-fn install_one(paths: &Paths, it: &Item, tx: &Sender<Ev>) -> Result<String, String> {
+/// 这款软件的安装器是否支持「装到指定目录」
+pub fn honors_dir(it: &Item) -> bool {
+    match it.installer.as_str() {
+        "portable" | "nsis" | "inno" | "msi" => true,
+        "custom" => !it.dir_args.is_empty(),
+        _ => !it.dir_args.is_empty(),
+    }
+}
+
+/// 生成「把安装目录告诉安装器」的参数：
+/// 清单里写了 dirArgs 模板就按模板（{dir} 替换成目录）；否则按 installer 类型自动给
+fn dir_args_for(it: &Item, dir: &Path) -> Vec<String> {
+    let d = dir.to_string_lossy().to_string();
+    if !it.dir_args.is_empty() {
+        return it.dir_args.iter().map(|a| a.replace("{dir}", &d)).collect();
+    }
+    match it.installer.as_str() {
+        "nsis" => vec![format!("/D={d}")],
+        "inno" => vec![format!("/DIR=\"{d}\"")],
+        "msi" => vec![format!("INSTALLDIR=\"{d}\"")],
+        _ => Vec::new(),
+    }
+}
+
+fn install_one(paths: &Paths, it: &Item, target: Option<&Path>, tx: &Sender<Ev>) -> Result<String, String> {
     if it.url.is_empty() {
         return Err("清单里还没有这条的下载地址".into());
     }
@@ -144,17 +179,28 @@ fn install_one(paths: &Paths, it: &Item, tx: &Sender<Ev>) -> Result<String, Stri
         }
     }
 
+    let dir = match target {
+        Some(p) => p.to_path_buf(),
+        None => paths.app_dir(it),
+    };
+
     if it.installer == "portable" {
-        return install_portable(paths, it, &dest);
+        return install_portable(paths, it, &dest, &dir);
     }
 
+    let dir_args = dir_args_for(it, &dir);
     let (program, args) = match it.installer.as_str() {
         "msi" => {
             let mut v = vec!["/i".to_string(), dest.to_string_lossy().to_string()];
             v.extend(it.silent_args.iter().cloned());
+            v.extend(dir_args);
             ("msiexec.exe".to_string(), v)
         }
-        _ => (dest.to_string_lossy().to_string(), it.silent_args.clone()),
+        _ => {
+            let mut v = it.silent_args.clone();
+            v.extend(dir_args);
+            (dest.to_string_lossy().to_string(), v)
+        }
     };
     let job = Job { program, args };
     let job_path = paths.cache().join(format!("job-{}.json", it.id));
@@ -184,12 +230,12 @@ fn install_one(paths: &Paths, it: &Item, tx: &Sender<Ev>) -> Result<String, Stri
 /// 自检用：直接走一遍绿色软件的落地 + 建桌面快捷方式流程
 #[doc(hidden)]
 pub fn selftest_install_portable(paths: &Paths, it: &Item, downloaded: &Path) -> Result<String, String> {
-    install_portable(paths, it, downloaded)
+    let dir = paths.app_dir(it);
+    install_portable(paths, it, downloaded, &dir)
 }
 
-fn install_portable(paths: &Paths, it: &Item, downloaded: &Path) -> Result<String, String> {
-    let dir = paths.portable_dir(&it.id);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("建目录失败: {e}"))?;
+fn install_portable(paths: &Paths, it: &Item, downloaded: &Path, dir: &Path) -> Result<String, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败: {e}"))?;
     // 目标文件名：优先沿用下载时的文件名；若它不像 exe（例如下载地址没有给出带后缀的文件名），用 URL 里的文件名兜底
     let mut name = downloaded.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     if !name.to_ascii_lowercase().ends_with(".exe") {
@@ -198,8 +244,10 @@ fn install_portable(paths: &Paths, it: &Item, downloaded: &Path) -> Result<Strin
     let target = dir.join(&name);
     std::fs::copy(downloaded, &target).map_err(|e| format!("复制失败: {e}"))?;
     let _ = std::fs::remove_file(downloaded);
+    // 记住实际落地位置，卸载时才能找到（用户可能把这款装到了别处）
+    paths.record_portable(&it.id, dir);
     create_shortcut(&it.name, &target)?;
-    Ok("已放入便携目录，桌面快捷方式已创建".into())
+    Ok("已放入安装目录，桌面快捷方式已创建".into())
 }
 
 // ---------------------------------------------------------------------------
@@ -223,13 +271,20 @@ pub fn uninstall_queue(paths: Paths, job: (String, Item, Option<String>), tx: Se
 
 fn uninstall_one(paths: &Paths, it: &Item, uninstall: Option<&str>) -> Result<String, String> {
     if it.installer == "portable" {
-        let dir = paths.portable_dir(&it.id);
-        if dir.exists() {
+        let dir = paths.portable_dir_for(it);
+        // 安全闸：只删软件自己的文件夹，绝不碰安装根目录、盘符根或空路径
+        let safe = dir.exists()
+            && dir != paths.data_root
+            && dir != paths.root
+            && dir.parent().map(|p| p != dir.as_path()).unwrap_or(false)
+            && dir.components().count() > 1;
+        if safe {
             std::fs::remove_dir_all(&dir).map_err(|e| format!("删除目录失败: {e}"))?;
         }
         if let Some(desk) = Paths::desktop_dir() {
             let _ = std::fs::remove_file(desk.join(format!("{}.lnk", it.name)));
         }
+        paths.forget_portable(&it.id);
         return Ok("已删除便携目录".into());
     }
     let us = uninstall.unwrap_or("").trim();
@@ -370,4 +425,40 @@ pub fn create_shortcut(name: &str, target: &Path) -> Result<(), String> {
 #[allow(dead_code)]
 pub fn reveal_in_explorer(path: &Path) {
     let _ = Command::new("explorer.exe").arg(format!("/select,{}", path.to_string_lossy())).spawn();
+}
+/// 系统自带的「选择文件夹」对话框；点取消返回 None
+#[cfg(windows)]
+pub fn pick_folder(title: &str) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Com::{
+        CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        BIF_EDITBOX, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW,
+        SHGetPathFromIDListW,
+    };
+    let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() };
+    unsafe {
+        let _ = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        let title_w = wide(title);
+        let mut display = [0u16; 260];
+        let mut bi: BROWSEINFOW = std::mem::zeroed();
+        bi.hwndOwner = std::ptr::null_mut();
+        bi.pidlRoot = std::ptr::null_mut();
+        bi.pszDisplayName = display.as_mut_ptr();
+        bi.lpszTitle = title_w.as_ptr();
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+        let pidl = SHBrowseForFolderW(&bi);
+        if pidl.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 260];
+        let ok = SHGetPathFromIDListW(pidl, buf.as_mut_ptr());
+        CoTaskMemFree(pidl as *const std::ffi::c_void);
+        if ok == 0 {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
 }
