@@ -311,11 +311,9 @@ mod tests {
         let c =
             manifest_candidates("https://github.com/alice/my-store/blob/dev/data/manifest.json");
         assert_eq!(c.len(), 6);
-        assert!(c
-            .iter()
-            .all(|x| x.url.contains("/dev/")
-                || x.url.contains("@dev/")
-                || x.url.contains("ref=dev")));
+        assert!(c.iter().all(|x| x.url.contains("/dev/")
+            || x.url.contains("@dev/")
+            || x.url.contains("ref=dev")));
         assert!(!c
             .iter()
             .any(|x| x.url.contains("/main/") || x.url.contains("/master/")));
