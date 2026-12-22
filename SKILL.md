@@ -226,7 +226,7 @@ python scripts/qz.py remove <id>                  # 删除（下架）并重建�
 | `nsis` | 安装包属性/字符串里有 Nullsoft、`/S` 静默 | `["/S"]` |
 | `inno` | 有 `unins000.exe`、Inno Setup 字样 | `["/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-"]` |
 | `msi` | 后缀 `.msi` | `["/qn","/norestart"]` |
-| `chromium` | Chromium 内核浏览器（猫眼、ego lite） | `["--system-level","--do-not-launch-chrome"]` |
+| `chromium` | Chromium 内核浏览器（猫眼、ego lite） | 传统 Chromium 安装器用 `["--system-level","--do-not-launch-chrome"]`；若安装器是 Omaha 分支（如猫眼新版 CatsxpSoftware Update，传旧参数会报 `0x80040C01`），则留空 `[]`，不传参数即可静默安装 |
 | `custom` | 厂商自己写的安装器（豆包 `--command=quiet_install`、WPS `-S`、酷呆 `-silent -auto_install`） | 按实际填 |
 | `portable` | 单文件绿色 exe，不需要安装 | 不用填 |
 
