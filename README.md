@@ -121,7 +121,7 @@ git add -A && git commit -m "add: 微信" && git push
 
 - 直接运行 `轻装.exe`（Windows 10 / 11 x64，免安装；配置与记录在 `%LOCALAPPDATA%\QingZhuang`，软件与缓存在 `D:\QingZhuang`，都可在设置里改）。
 - 安装、卸载、启用可选功能、恢复组件都会弹一次 UAC，需要点「是」。
-- 本仓库源码不包含编译产物；EXE 请在本地 `cargo build --release` 生成，或从 [Releases v0.2.4](https://github.com/dy377794249-png/qingzhuang/releases/tag/v0.2.4) 下载 `QingZhuang.exe`（3,924,480 字节，SHA-256 `35a239f3654a3b7e711fcb4fc6200809fd2df8b9febcd9559f4ce27b6fe14ffd`）。
+- 本仓库源码不包含编译产物；EXE 请在本地 `cargo build --release` 生成，或从 [Releases v0.2.5](https://github.com/dy377794249-png/qingzhuang/releases/tag/v0.2.5) 下载 `QingZhuang.exe`（3,945,984 字节，SHA-256 `3bdae9a71dbcb9b4d09ff6b44bf28fdb90acb2fc4d97c1298d2b3b79c7f1db86`）。
 
 ## 构建
 
