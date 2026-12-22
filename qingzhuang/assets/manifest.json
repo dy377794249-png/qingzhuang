@@ -44,7 +44,7 @@
       "dirArgs": [],
       "detect": {
         "keyName": "",
-        "displayName": "CC-Switch"
+        "displayName": "CC Switch"
       },
       "url": "https://github.com/farion1231/cc-switch/releases/download/v4.0.59/CC-Switch-v4.0.59-Windows.msi",
       "sha256": "",
@@ -315,7 +315,7 @@
       "mirrors": [],
       "homepage": "https://pc.wps.cn/",
       "status": "verified",
-      "note": "来自 winget-pkgs 的 Kingsoft.WPSOffice 清单；静默开关是 -S（不是 NSIS 的 /S）；路径带版本号，换版本要改"
+      "note": "来自 winget-pkgs 的 Kingsoft.WPSOffice 清单；静默开关是 -S（不是 NSIS 的 /S）；路径带版本号，换版本要改；实测个别环境安装器约 30 秒后无提示退出 -1（不弹窗也不安装），属于安装器自身行为，可改从官网手动安装"
     },
     {
       "id": "steam",
@@ -351,9 +351,7 @@
       "version": "7.06.27.1446",
       "size": 6.9,
       "installer": "nsis",
-      "silentArgs": [
-        "/S"
-      ],
+      "silentArgs": [],
       "dirArgs": [],
       "detect": {
         "keyName": "WeGame",
@@ -365,7 +363,7 @@
       "mirrors": [],
       "homepage": "https://www.wegame.com.cn/",
       "status": "verified",
-      "note": "官网首页「下载客户端」的 MiniLoader（NSIS，6.9MB），装完由它拉完整客户端；版本号在文件名里，换版本要改"
+      "note": "官网首页「下载客户端」的 MiniLoader（NSIS，6.9MB），装完由它拉完整客户端；实测传 /S 时内层 WeGameMiniLoader 会停在隐藏窗口不下载，改为不传参数弹出安装界面（勾选协议后点「立即安装」）；安装器不认 /D，默认装到系统盘，版本号在文件名里，换版本要改"
     },
     {
       "id": "leigod",

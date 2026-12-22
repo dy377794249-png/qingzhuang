@@ -8,6 +8,14 @@
 
 ![软件中心](截图/01-软件中心.png)
 
+## v0.2.6 新增（21 款软件实装回归修复）
+
+- **21 款软件逐款实装验证**：新增隐藏自测入口 `--test-install <report.json> <id> [dir]`，走与界面完全相同的下载 / 参数拼装 / 提权 worker 流程；实测 19 款安装成功（其中 CC-Switch、酷呆桌面、Nola Translator、Steam、ZCode 为全新安装，雷神加速器通过官方界面完成安装）。
+- **CC-Switch 已装识别修复**：MSI 实际注册的显示名是 `CC Switch`（无连字符），清单 `detect.displayName` 同步修正，装完立即显示「已安装」。
+- **WeGame 改为交互安装**：/S 会让内层 WeGameMiniLoader 停在隐藏窗口不下载，改为 `silentArgs: []` 弹出安装界面（勾选协议后点「立即安装」）。
+- **自检不再破坏真实记录**：`--selftest` 的绿色版测试改用缓存目录内的隔离 Paths，并备份/还原桌面快捷方式，不再清空 `installed.json` 里用户的 CopyBox 记录。
+- WPS Office 在部分环境安装器约 30 秒后无提示退出 -1（不弹窗也不安装，签名校验正常），属安装器自身行为，清单备注已说明。
+
 ## v0.2.5 新增（下载提速 · 猫眼修复 · 分类修正 · UI 人机功效优化）
 
 - **并行下载加速**：下载引擎重构——服务器支持 Range 时按最多 12 个连接分段并发下载（>2MB 自动启用；8MB 以下 2 连接、32MB 以下 6 连接），各线程写各自区间、完成后 rename；不支持 Range 自动回退单连接，任一分段失败自动重试并回退单连接。实测猫眼浏览器 164MB 安装包：单连接约 1.0 MB/s → 多连接约 4 MB/s+（受宽带/代理上限影响）。
@@ -121,7 +129,7 @@ git add -A && git commit -m "add: 微信" && git push
 
 - 直接运行 `轻装.exe`（Windows 10 / 11 x64，免安装；配置与记录在 `%LOCALAPPDATA%\QingZhuang`，软件与缓存在 `D:\QingZhuang`，都可在设置里改）。
 - 安装、卸载、启用可选功能、恢复组件都会弹一次 UAC，需要点「是」。
-- 本仓库源码不包含编译产物；EXE 请在本地 `cargo build --release` 生成，或从 [Releases v0.2.5](https://github.com/dy377794249-png/qingzhuang/releases/tag/v0.2.5) 下载 `QingZhuang.exe`（3,945,984 字节，SHA-256 `3bdae9a71dbcb9b4d09ff6b44bf28fdb90acb2fc4d97c1298d2b3b79c7f1db86`）。
+- 本仓库源码不包含编译产物；EXE 请在本地 `cargo build --release` 生成，或从 [Releases v0.2.6](https://github.com/dy377794249-png/qingzhuang/releases/tag/v0.2.6) 下载 `QingZhuang.exe`（3,961,856 字节，SHA-256 `7e7beb695034e8ccfa6e710d1f72cd89373a362610afffd13c964d0be9aa0e50`）。
 
 ## 构建
 
@@ -193,6 +201,7 @@ qingzhuang/                    # 单仓库根目录
 本项目采用 MIT 许可证，详见 [`LICENSE`](LICENSE)。Fork、修改、再分发时保留原版权与许可声明即可。
 
 ## 版本
+- v0.2.6：新增 `--test-install` 自动化实装入口并完成 21 款清单实装回归；修正 CC-Switch 已装识别（`CC Switch`）；WeGame 改为交互安装（`/S` 会挂起）；`--selftest` 改为隔离测试、不再清空 CopyBox 安装记录。
 - v0.2.5：并行分段下载引擎（最多 12 连接，Range 回退单连接）；猫眼浏览器清单改为无参数静默安装（修复 0x80040C01）；WorkBuddy/DSH NEXT/ZCode/CC-Switch 归为 AI 工具；按 Apple HIG 提升对比度、字号、控件尺寸，卸载确认弹窗，Esc/Ctrl+F/Enter 键盘可达性。
 - v0.2.4：清单新增 `fileName` 字段（指定下载保存的文件名，修复校验自身文件名的安装器）；果核看图改为官方安装向导安装（其安装器不支持静默安装，`/S` 空跑退出 0）；交互安装提示更准确；`qz.py` 支持 `--file-name`。
 - v0.2.3：任意安装目录修复（NSIS `/D=`、Inno `/DIR=`、MSI `INSTALLDIR=` 原样传参 + 目录预校验）；安装失败显示错误代码（退出码 / 十六进制 / worker 原因 / UAC 1223），失败提示常驻、卡片红色标记、详情弹窗可复制可重试；火绒个人版改为交互向导安装；失败保留安装包缓存。

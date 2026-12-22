@@ -6,9 +6,7 @@
   "version": "7.06.27.1446",
   "size": 6.9,
   "installer": "nsis",
-  "silentArgs": [
-    "/S"
-  ],
+  "silentArgs": [],
   "detect": {
     "keyName": "WeGame",
     "displayName": "WeGame"
@@ -16,5 +14,5 @@
   "url": "https://dldir1.qq.com/tgc/wegame/miniloader/WeGameMiniLoader.std.7.06.27.1446.exe",
   "homepage": "https://www.wegame.com.cn/",
   "status": "verified",
-  "note": "官网首页「下载客户端」的 MiniLoader（NSIS，6.9MB），装完由它拉完整客户端；版本号在文件名里，换版本要改"
+  "note": "官网首页「下载客户端」的 MiniLoader（NSIS，6.9MB），装完由它拉完整客户端；实测传 /S 时内层 WeGameMiniLoader 会停在隐藏窗口不下载，改为不传参数弹出安装界面（勾选协议后点「立即安装」）；安装器不认 /D，默认装到系统盘，版本号在文件名里，换版本要改"
 }

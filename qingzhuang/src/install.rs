@@ -90,6 +90,15 @@ fn progress(tx: &Sender<Ev>, id: &str, phase: Phase, got: u64, total: Option<u64
 /// 以管理员身份启动一个任务并等它结束；返回 worker 进程自身的退出码
 pub fn launch_elevated_job(job_path: &Path) -> Result<i32, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // 自动化测试用：调用方已经具备管理员权限时直接拉起 worker，避免重复 UAC
+    if std::env::var("QZ_TEST_DIRECT_WORKER").ok().as_deref() == Some("1") {
+        let status = std::process::Command::new(&exe)
+            .arg("--worker")
+            .arg(job_path)
+            .status()
+            .map_err(|e| format!("启动测试 worker 失败：{e}"))?;
+        return Ok(status.code().unwrap_or(-1));
+    }
     let params = format!("--worker \"{}\"", job_path.to_string_lossy());
     // worker 本身是无窗口的 GUI 程序；这里用正常显示方式启动，
     // 以便没有静默参数的「交互式安装器」能正常把向导窗口弹出来

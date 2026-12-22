@@ -16,5 +16,5 @@
   "url": "https://wdl1.pcfg.cache.wpscdn.com/wpsdl/wpsoffice/download/12.2.0.23196/500.1001/WPSOffice_23196.exe",
   "homepage": "https://pc.wps.cn/",
   "status": "verified",
-  "note": "来自 winget-pkgs 的 Kingsoft.WPSOffice 清单；静默开关是 -S（不是 NSIS 的 /S）；路径带版本号，换版本要改"
+  "note": "来自 winget-pkgs 的 Kingsoft.WPSOffice 清单；静默开关是 -S（不是 NSIS 的 /S）；路径带版本号，换版本要改；实测个别环境安装器约 30 秒后无提示退出 -1（不弹窗也不安装），属于安装器自身行为，可改从官网手动安装"
 }

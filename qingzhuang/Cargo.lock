@@ -2464,7 +2464,7 @@ checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
 
 [[package]]
 name = "qingzhuang"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "eframe",
  "serde",

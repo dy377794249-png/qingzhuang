@@ -32,7 +32,76 @@ fn main() {
         }
         return;
     }
+    // 隐藏的实装自测入口：--test-install <report.json> <id> [dir]
+    // 走与界面完全相同的 install_queue 流程，把进度和最终结果写入报告文件。
+    if args.len() >= 4 && args[1] == "--test-install" {
+        test_install(&args[2], &args[3], args.get(4).cloned());
+        return;
+    }
     ui::run();
+}
+
+fn test_install(report: &str, id: &str, dir: Option<String>) {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let write_report = |v: serde_json::Value| {
+        let _ = std::fs::write(report, serde_json::to_string(&v).unwrap_or_default());
+    };
+    let Ok(m) = serde_json::from_str::<model::Manifest>(model::BUILTIN_MANIFEST) else {
+        write_report(serde_json::json!({"ok": false, "message": "内置清单解析失败"}));
+        return;
+    };
+    let Some(it) = m.items.into_iter().find(|i| i.id == id) else {
+        write_report(serde_json::json!({"ok": false, "message": format!("清单里没有 {id}")}));
+        return;
+    };
+    let paths = model::Paths::new();
+    paths.ensure();
+    let (tx, rx) = mpsc::channel();
+    let start = Instant::now();
+    install::install_queue(paths, vec![it], dir, tx);
+    let mut notes: Vec<String> = Vec::new();
+    let mut result: Option<(bool, String)> = None;
+    while result.is_none() {
+        match rx.recv_timeout(Duration::from_secs(3600)) {
+            Ok(install::Ev::Progress {
+                phase,
+                got,
+                total,
+                note,
+                ..
+            }) => {
+                if !note.is_empty() || notes.is_empty() {
+                    let line = format!(
+                        "{:?} {note} ({} / {})",
+                        phase,
+                        got,
+                        total.map(|t| t.to_string()).unwrap_or_default()
+                    );
+                    if notes.len() < 60 {
+                        notes.push(line);
+                    }
+                }
+            }
+            Ok(install::Ev::Done { ok, message, .. }) => {
+                result = Some((ok, message));
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let (ok, message, stage) = match result {
+        Some((ok, message)) => (ok, message, "done"),
+        None => (false, "等待安装结果超时或通道中断".to_string(), "timeout"),
+    };
+    write_report(serde_json::json!({
+        "id": id,
+        "ok": ok,
+        "message": message,
+        "stage": stage,
+        "elapsed_sec": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+        "notes": notes,
+    }));
 }
 
 fn run_selftest(report: &str) {
@@ -88,16 +157,22 @@ fn run_selftest(report: &str) {
                                 .map(|b| b.starts_with(b"MZ"))
                                 .unwrap_or(false)
                         );
-                        // 顺带验证：绿色软件落地目录 + PowerShell 建桌面快捷方式，然后把痕迹清掉
-                        match install::selftest_install_portable(&paths, it, &dest) {
+                        // 顺带验证：绿色软件落地目录 + 建桌面快捷方式，然后把痕迹清掉。
+                        // 用隔离的临时 Paths（状态和落地目录都在缓存里），绝不触碰用户真实
+                        // 安装目录和 installed.json 记录；桌面快捷方式若原本存在则备份、事后还原。
+                        let mut tp = model::Paths::new();
+                        tp.root = paths.cache().join("selftest-state");
+                        tp.data_root = paths.cache().join("selftest-apps");
+                        let lnk =
+                            model::Paths::desktop_dir().map(|d| d.join(format!("{}.lnk", it.name)));
+                        let lnk_before = lnk.as_ref().and_then(|p| std::fs::read(p).ok());
+                        match install::selftest_install_portable(&tp, it, &dest) {
                             Ok(m) => {
-                                let app_dir = paths.app_dir(it);
+                                let app_dir = tp.app_dir(it);
                                 let target = app_dir.join(model::expected_portable_exe_name(it));
-                                let lnk = model::Paths::desktop_dir()
-                                    .map(|d| d.join(format!("{}.lnk", it.name)));
                                 let ok_copy = target.exists();
                                 let ok_lnk = lnk.as_ref().map(|p| p.exists()).unwrap_or(false);
-                                let recorded = paths
+                                let recorded = tp
                                     .load_portable_map()
                                     .get("copybox")
                                     .cloned()
@@ -106,10 +181,13 @@ fn run_selftest(report: &str) {
                                     recorded.eq_ignore_ascii_case(&target.to_string_lossy());
                                 let _ = writeln!(out, "portable test ok: {m}; dir={}; exe={}; exe_in_dir={ok_copy}; desktop_lnk={ok_lnk}; recorded_exe={ok_rec}", app_dir.display(), target.display());
                                 let _ = std::fs::remove_file(&dest);
-                                let _ = std::fs::remove_dir_all(&app_dir);
-                                paths.forget_portable("copybox");
+                                let _ = std::fs::remove_dir_all(&tp.data_root);
+                                let _ = std::fs::remove_dir_all(&tp.root);
                                 if let Some(l) = lnk {
-                                    let _ = std::fs::remove_file(l);
+                                    let _ = match lnk_before {
+                                        Some(bytes) => std::fs::write(&l, bytes),
+                                        None => std::fs::remove_file(&l),
+                                    };
                                 }
                             }
                             Err(e) => {
