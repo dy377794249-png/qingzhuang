@@ -96,5 +96,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: QingZhuang-windows-x64
-          path: ${{ github.workspace }}/qingzhuang/target/release/qingzhuang.exe
+          path: ${{ github.workspace }}/qingzhuang/target/x86_64-pc-windows-gnu/release/qingzhuang.exe
           if-no-files-found: error
