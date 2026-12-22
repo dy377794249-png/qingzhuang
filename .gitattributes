@@ -1,0 +1,16 @@
+# 统一换行为 LF，避免 Windows 检出为 CRLF 后 YAML frontmatter 解析失败
+* text=auto eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.txt text eol=lf
+*.toml text eol=lf
+*.rs text eol=lf
+*.xlsx binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.exe binary
+*.zip binary
