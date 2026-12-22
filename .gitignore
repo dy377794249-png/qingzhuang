@@ -1,0 +1,14 @@
+# Rust 构建产物
+qingzhuang/target/
+
+# 发布用二进制 / 压缩包（走 Release 或本地目录分发，不入库）
+轻装.exe
+*.zip
+*.part
+*.bmp
+
+# 编辑器 / 系统杂项
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

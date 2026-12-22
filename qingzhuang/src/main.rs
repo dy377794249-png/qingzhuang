@@ -1,0 +1,106 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod comps;
+mod detect;
+mod install;
+mod model;
+mod net;
+mod ui;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    // 提权子进程入口：只跑一个安装任务，不创建窗口
+    if args.len() >= 3 && args[1] == "--worker" {
+        install::run_worker(&args[2]);
+        return;
+    }
+    // 隐藏的自检入口：把清单/检测/网络下载的结果写成文本报告
+    if args.len() >= 3 && args[1] == "--selftest" {
+        run_selftest(&args[2]);
+        return;
+    }
+    ui::run();
+}
+
+fn run_selftest(report: &str) {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+    let mut out = String::new();
+    let paths = model::Paths::new();
+    paths.ensure();
+    let _ = writeln!(out, "== QingZhuang {} selftest ==", model::VERSION);
+    let _ = writeln!(out, "root: {}", paths.root.display());
+
+    match serde_json::from_str::<model::Manifest>(model::BUILTIN_MANIFEST) {
+        Ok(m) => {
+            let ok = m.items.iter().filter(|i| i.is_verified()).count();
+            let _ = writeln!(out, "manifest: {} items, {} verified, updated {}", m.items.len(), ok, m.updated);
+            let apps = detect::scan_installed();
+            let _ = writeln!(out, "registry apps scanned: {}", apps.len());
+            let inst = detect::resolve_installed(&apps, &paths, &m.items);
+            let _ = writeln!(out, "matched installed: {}", inst.len());
+            for (id, _) in &inst {
+                let _ = writeln!(out, "  installed: {id}");
+            }
+            if let Some(it) = m.items.iter().find(|i| i.id == "copybox") {
+                let dest = paths.cache().join("CopyBox.exe");
+                let _ = std::fs::remove_file(&dest);
+                let t = Instant::now();
+                let r = net::download(&it.url, &dest, &it.homepage, |_, _| {});
+                match r {
+                    Ok(n) => {
+                        let _ = writeln!(out, "download ok: copybox {} bytes in {:?}, is_pe={}", n, t.elapsed(), std::fs::read(&dest).map(|b| b.starts_with(b"MZ")).unwrap_or(false));
+                        // 顺带验证：绿色软件落地目录 + PowerShell 建桌面快捷方式，然后把痕迹清掉
+                        match install::selftest_install_portable(&paths, it, &dest) {
+                            Ok(m) => {
+                                let target = paths.portable_dir(&it.id).join("CopyBox.exe");
+                                let lnk = model::Paths::desktop_dir().map(|d| d.join(format!("{}.lnk", it.name)));
+                                let ok_copy = target.exists();
+                                let ok_lnk = lnk.as_ref().map(|p| p.exists()).unwrap_or(false);
+                                let _ = writeln!(out, "portable test ok: {m}; exe_in_apps={ok_copy}; desktop_lnk={ok_lnk}");
+                                let _ = std::fs::remove_file(&dest);
+                                let _ = std::fs::remove_dir_all(paths.portable_dir(&it.id));
+                                if let Some(l) = lnk {
+                                    let _ = std::fs::remove_file(l);
+                                }
+                            }
+                            Err(e) => {
+                                let _ = writeln!(out, "portable test FAILED: {e}");
+                                let _ = std::fs::remove_file(&dest);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = writeln!(out, "download FAILED: {e}");
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(out, "manifest parse error: {e}");
+        }
+    }
+    let _ = writeln!(out, "manifest candidates(default): {}", net::manifest_candidates(model::DEFAULT_MANIFEST_URL).len());
+    let t2 = Instant::now();
+    match net::get_text("https://api.github.com/repos/dy377794249-png/qingzhuang-manifest/contents/manifest.json") {
+        Ok(t) => {
+            let _ = writeln!(out, "remote manifest via api ok: {} bytes in {:?}", t.len(), t2.elapsed());
+        }
+        Err(e) => {
+            let _ = writeln!(out, "remote manifest via api FAILED: {e}");
+        }
+    }
+    let comps = comps::parse(model::BUILTIN_COMPONENTS);
+    let _ = writeln!(out, "components: {}", comps.len());
+    match install::powershell_status("$x=@(Get-AppxPackage -ErrorAction SilentlyContinue | ForEach-Object { $_.PackageFamilyName }); ConvertTo-Json -InputObject $x -Compress") {
+        Ok((code, so, se)) => {
+            let n = serde_json::from_str::<serde_json::Value>(so.trim()).ok().map(|v| match v { serde_json::Value::Array(a) => a.len(), _ => 1 }).unwrap_or(0);
+            let _ = writeln!(out, "appx scan: exit={code}, families={n}, stderr={}", se.trim().chars().take(80).collect::<String>());
+        }
+        Err(e) => {
+            let _ = writeln!(out, "appx scan failed: {e}");
+        }
+    }
+    let _ = writeln!(out, "== done ==");
+    let _ = std::fs::write(report, out);
+}
