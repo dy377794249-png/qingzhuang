@@ -397,10 +397,11 @@ pub fn find_exe_in_dir(dir: &std::path::Path, preferred: &str) -> Option<PathBuf
     }
 }
 
-/// 规范化用户填的安装路径：去首尾空白、展开环境变量、去掉末尾多余的反斜杠（保留盘符根 C:\）
+/// 规范化用户填的安装路径：去首尾空白与成对引号、展开环境变量、统一斜杠、
+/// 去掉末尾多余的反斜杠（保留盘符根 C:\）
 pub fn normalize_windows_path(raw: &str) -> String {
     let expanded = expand_env(raw.trim());
-    let trimmed = expanded.trim();
+    let trimmed = expanded.trim().trim_matches('"').trim();
     let mut s = trimmed.replace('/', "\\");
     while s.len() > 3 && s.ends_with('\\') {
         s.pop();
@@ -409,6 +410,47 @@ pub fn normalize_windows_path(raw: &str) -> String {
         s.push('\\');
     }
     s
+}
+
+/// 校验用户指定的安装目录能否作为安装位置，返回规范化后的路径或具体的错误原因。
+/// 只做语法与盘符层面的检查；目录的实际创建权限由提权后的安装器（以管理员身份）负责。
+pub fn validate_install_dir(raw: &str) -> Result<String, String> {
+    let norm = normalize_windows_path(raw);
+    if norm.is_empty() {
+        return Err("安装目录不能为空".into());
+    }
+    if let Some(c) = norm
+        .chars()
+        .find(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+    {
+        return Err(format!("路径包含非法字符 {c:?}：{norm}"));
+    }
+    let chars: Vec<char> = norm.chars().collect();
+    let drive = chars.len() >= 2 && chars[0].is_ascii_alphabetic() && chars[1] == ':';
+    let unc = norm.starts_with(r"\\");
+    if !drive && !unc {
+        return Err(format!(
+            "请填写完整路径（如 D:\\Apps\\MyApp），当前是：{norm}"
+        ));
+    }
+    if norm
+        .chars()
+        .enumerate()
+        .any(|(i, c)| c == ':' && !(drive && i == 1))
+    {
+        return Err(format!("路径中不能出现多余的冒号：{norm}"));
+    }
+    if drive {
+        let letter = chars[0].to_ascii_uppercase();
+        let root = format!("{letter}:\\");
+        if !std::path::Path::new(&root).exists() {
+            return Err(format!("盘符 {letter}: 不存在，请换一个路径"));
+        }
+    }
+    if std::path::Path::new(&norm).is_file() {
+        return Err(format!("这个路径是一个文件，不能作为安装目录：{norm}"));
+    }
+    Ok(norm)
 }
 
 /// 软件名 → 合法文件夹名：去掉 Windows 不允许的字符，空则用 fallback
@@ -643,6 +685,38 @@ mod tests {
         assert_eq!(normalize_windows_path("D:/Apps/Foo"), r"D:\Apps\Foo");
         assert_eq!(normalize_windows_path("D:"), r"D:\");
         assert_eq!(normalize_windows_path(r"D:\"), r"D:\");
+        assert_eq!(
+            normalize_windows_path("  \"D:\\Program Files\\My App\\\"  "),
+            r"D:\Program Files\My App"
+        );
+    }
+
+    #[test]
+    fn validate_install_dir_accepts_space_and_chinese_paths() {
+        assert_eq!(
+            validate_install_dir("  \"C:\\Program Files\\Qing Zhuang\\轻装\"  ").unwrap(),
+            r"C:\Program Files\Qing Zhuang\轻装"
+        );
+        assert_eq!(
+            validate_install_dir("C:/Program Files/App/").unwrap(),
+            r"C:\Program Files\App"
+        );
+        assert_eq!(validate_install_dir(r"C:\").unwrap(), r"C:\");
+    }
+
+    #[test]
+    fn validate_install_dir_rejects_bad_input() {
+        assert!(validate_install_dir("").is_err());
+        assert!(validate_install_dir("   ").is_err());
+        assert!(validate_install_dir(r"relative\path").is_err());
+        assert!(validate_install_dir(r"C:\bad<dir>").is_err());
+        assert!(validate_install_dir(r"C:\has:colon").is_err());
+        if let Some(root) = ('D'..='Z')
+            .map(|c| format!("{c}:\\"))
+            .find(|root| !std::path::Path::new(root).exists())
+        {
+            assert!(validate_install_dir(&format!("{root}Apps")).is_err());
+        }
     }
 
     #[test]

@@ -117,6 +117,7 @@ fn restore_appx(paths: &Paths, it: &CompItem) -> Result<String, String> {
             "-Command".into(),
             elevated_script,
         ],
+        ..Default::default()
     };
     if let Ok(Some(0)) = install::run_elevated_job(paths, &format!("appx-{}", it.id), &job) {
         return Ok("已恢复".into());
@@ -159,6 +160,7 @@ fn enable_feature(paths: &Paths, it: &CompItem) -> Result<String, String> {
             "/all".into(),
             "/norestart".into(),
         ],
+        ..Default::default()
     };
     let code = install::run_elevated_job(paths, &format!("comp-{}", it.id), &job)?;
     match code {
@@ -173,6 +175,7 @@ fn run_tool(paths: &Paths, it: &CompItem) -> Result<String, String> {
     let job = Job {
         program: it.program.clone(),
         args: it.args.clone(),
+        ..Default::default()
     };
     let code = install::run_elevated_job(paths, &format!("tool-{}", it.id), &job)?;
     match code {

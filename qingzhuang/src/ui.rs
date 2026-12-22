@@ -1,6 +1,6 @@
 use crate::comps::{self, CompItem};
 use crate::detect;
-use crate::install::{self, Ev, Phase};
+use crate::install::{self, DoneKind, Ev, Phase};
 use crate::model::{
     normalize_windows_path, Config, InstalledInfo, Item, Manifest, Paths, APP_NAME, APP_TITLE,
     BUILTIN_COMPONENTS, BUILTIN_MANIFEST, DEFAULT_INSTALL_DIR, VERSION,
@@ -128,8 +128,10 @@ pub fn run() {
     //   --screenshot <a.bmp>   渲染就绪后把界面写成 BMP 并退出
     //   --tab comps|settings   以指定页面启动
     //   --shot-prompt <id>     以指定软件的「安装确认弹窗」状态启动（仅配合截图做界面回归）
+    //   --shot-failure <id>    以指定软件的「安装失败详情弹窗」状态启动（仅配合截图做界面回归）
     let mut shot: Option<String> = None;
     let mut shot_prompt: Option<String> = None;
+    let mut shot_failure: Option<String> = None;
     let mut start_tab = Tab::Apps;
     let mut start_settings = false;
     let args: Vec<String> = std::env::args().collect();
@@ -150,6 +152,10 @@ pub fn run() {
             }
             "--shot-prompt" if i + 1 < args.len() => {
                 shot_prompt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--shot-failure" if i + 1 < args.len() => {
+                shot_failure = Some(args[i + 1].clone());
                 i += 1;
             }
             _ => {}
@@ -175,6 +181,7 @@ pub fn run() {
                 start_settings,
                 shot.clone(),
                 shot_prompt.clone(),
+                shot_failure.clone(),
             )))
         }),
     );
@@ -230,10 +237,21 @@ struct TaskUi {
     note: String,
 }
 
+#[derive(Clone)]
 struct Toast {
     text: String,
     ok: bool,
     born: Instant,
+    /// 失败提示：常驻直到用户点击（不自动消失）
+    sticky: bool,
+    /// sticky 提示点击后要打开的失败详情对应的软件 id
+    failure_id: Option<String>,
+}
+
+/// 一次安装失败的详情：错误代码和原因都在 message 里，卡片与弹窗都会完整显示
+#[derive(Clone)]
+struct FailureUi {
+    message: String,
 }
 
 #[derive(Clone)]
@@ -261,6 +279,10 @@ pub struct App {
     category: String,
     selected: HashSet<String>,
     tasks: HashMap<String, TaskUi>,
+    /// 最近一次安装失败的原因/错误代码，显示在卡片和失败详情弹窗里
+    failures: HashMap<String, FailureUi>,
+    /// 正在查看的失败详情对应的软件 id
+    failure_view: Option<String>,
     tx: Sender<Ev>,
     rx: Receiver<Ev>,
     toast: Option<Toast>,
@@ -289,6 +311,7 @@ impl App {
         start_settings: bool,
         shot: Option<String>,
         shot_prompt: Option<String>,
+        shot_failure: Option<String>,
     ) -> Self {
         setup_fonts(&cc.egui_ctx);
         let mut style = (*cc.egui_ctx.style()).clone();
@@ -336,6 +359,8 @@ impl App {
             category: "全部".into(),
             selected: HashSet::new(),
             tasks: HashMap::new(),
+            failures: HashMap::new(),
+            failure_view: None,
             tx,
             rx,
             toast: None,
@@ -363,6 +388,17 @@ impl App {
             if let Some(it) = app.items.iter().find(|i| i.id == id).cloned() {
                 let dir = app.paths.app_dir(&it).to_string_lossy().to_string();
                 app.install_prompt = Some(InstallPrompt { item: it, dir });
+            }
+        }
+        if let Some(id) = shot_failure {
+            if app.items.iter().any(|i| i.id == id) {
+                app.failures.insert(
+                    id.clone(),
+                    FailureUi {
+                        message: "安装器退出代码 2（0x00000002）".into(),
+                    },
+                );
+                app.failure_view = Some(id);
             }
         }
         app.rescan();
@@ -508,6 +544,19 @@ impl App {
             text: text.into(),
             ok,
             born: Instant::now(),
+            sticky: false,
+            failure_id: None,
+        });
+    }
+
+    /// 失败提示：不自动消失，点击提示可查看失败详情或关闭
+    fn toast_sticky(&mut self, text: impl Into<String>, failure_id: Option<String>) {
+        self.toast = Some(Toast {
+            text: text.into(),
+            ok: false,
+            born: Instant::now(),
+            sticky: true,
+            failure_id,
         });
     }
 
@@ -518,6 +567,7 @@ impl App {
             return;
         }
         for it in &items {
+            self.failures.remove(&it.id);
             self.tasks.insert(
                 it.id.clone(),
                 TaskUi {
@@ -582,7 +632,12 @@ impl App {
                         }
                     }
                 }
-                Ev::Done { id, ok, message } => {
+                Ev::Done {
+                    id,
+                    ok,
+                    message,
+                    kind,
+                } => {
                     let name = self
                         .items
                         .iter()
@@ -591,18 +646,31 @@ impl App {
                         .unwrap_or_else(|| id.clone());
                     self.tasks.remove(&id);
                     self.rescan();
-                    // 有些安装器拉起子进程后立刻返回，稍后再扫一次注册表
                     if ok {
+                        self.failures.remove(&id);
+                        // 有些安装器拉起子进程后立刻返回，稍后再扫一次注册表
                         self.pending_rescan = Some(Instant::now() + Duration::from_secs(6));
-                    }
-                    if ok {
                         self.toast(format!("{name}：{message}"), true);
+                    } else if kind == DoneKind::Install {
+                        // 安装失败：记录错误详情并在卡片上标记；提示条常驻，等待用户点击查看
+                        self.failures.insert(
+                            id.clone(),
+                            FailureUi {
+                                message: message.clone(),
+                            },
+                        );
+                        self.toast_sticky(format!("{name}：{message}"), Some(id.clone()));
                     } else {
-                        self.toast(format!("{name}：{message}"), false);
+                        // 卸载失败不覆盖安装失败记录
+                        self.toast_sticky(format!("{name}：{message}"), None);
                     }
                 }
-                Ev::Toast(text) => {
-                    self.toast(text, true);
+                Ev::Toast { text, ok } => {
+                    if ok {
+                        self.toast(text, true);
+                    } else {
+                        self.toast_sticky(text, None);
+                    }
                 }
                 Ev::RemoteManifest(res) => match res {
                     Ok(text) => self.apply_remote(&text),
@@ -867,6 +935,7 @@ impl eframe::App for App {
         self.draw_sidebar(ctx);
         self.draw_main(ctx);
         self.draw_toast(ctx);
+        self.draw_failure_dialog(ctx);
         self.draw_install_prompt(ctx);
         self.draw_settings(ctx);
         self.handle_shot(ctx);
@@ -879,11 +948,11 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }
-        // toast 到点自动消失
+        // 普通 toast 到点自动消失；失败提示（sticky）常驻，等用户点击查看或关闭
         if let Some(t) = &self.toast {
-            if t.born.elapsed() > Duration::from_secs(4) {
+            if !t.sticky && t.born.elapsed() > Duration::from_secs(4) {
                 self.toast = None;
-            } else {
+            } else if !t.sticky {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
         }
@@ -1248,6 +1317,7 @@ impl App {
             .get(&it.id)
             .map(|t| (t.phase, t.got, t.total, t.note.clone()));
         let installed = self.installed.get(&it.id).cloned();
+        let failed = self.failures.get(&it.id).cloned();
 
         let p = ui.painter_at(rect);
         let stroke = if selected {
@@ -1404,6 +1474,45 @@ impl App {
                 self.start_uninstall(it);
             }
             btn_rect = Some(b);
+        } else if let Some(f) = &failed {
+            // 安装失败：红点 + 错误摘要 + 详情按钮（点击卡片或详情都能打开完整错误代码）
+            p.circle_filled(egui::pos2(rect.min.x + 21.0, bottom_y + 1.0), 3.5, C_RED);
+            let short = if f.message.chars().count() > 26 {
+                format!("{}…", f.message.chars().take(26).collect::<String>())
+            } else {
+                f.message.clone()
+            };
+            let txt = fit_text(
+                &p,
+                &format!("安装失败 · {short}"),
+                regular(11.5),
+                rect.width() - 106.0,
+            );
+            p.text(
+                egui::pos2(rect.min.x + 30.0, bottom_y - 7.0),
+                Align2::LEFT_TOP,
+                txt,
+                regular(11.5),
+                C_RED,
+            );
+            let b = Rect::from_min_size(
+                egui::pos2(rect.max.x - 62.0, bottom_y - 12.0),
+                Vec2::new(46.0, 26.0),
+            );
+            let resp = paint_button(
+                ui,
+                b,
+                "详情",
+                C_RED_SOFT,
+                Color32::from_rgb(0xF8, 0xD7, 0xD7),
+                C_RED,
+                regular(11.5),
+                ("fail-view", &it.id),
+            );
+            if resp.clicked() {
+                self.failure_view = Some(it.id.clone());
+            }
+            btn_rect = Some(b);
         } else {
             let meta = match it.size {
                 Some(s) => format!("未安装 · {}", fmt_mb(s)),
@@ -1485,7 +1594,10 @@ impl App {
             .map(|b| ui.rect_contains_pointer(b))
             .unwrap_or(false);
         if card_resp.clicked() && !on_btn && task.is_none() {
-            if selected {
+            if failed.is_some() {
+                // 安装失败的卡片：点击直接查看失败详情
+                self.failure_view = Some(it.id.clone());
+            } else if selected {
                 self.selected.remove(&it.id);
             } else {
                 self.selected.insert(it.id.clone());
@@ -1829,9 +1941,9 @@ impl App {
     }
 
     // ---- Toast ------------------------------------------------------------
-    fn draw_toast(&self, ctx: &egui::Context) {
-        let Some(t) = &self.toast else { return };
-        let fade = if t.born.elapsed() > Duration::from_millis(3600) {
+    fn draw_toast(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.toast.clone() else { return };
+        let fade = if !t.sticky && t.born.elapsed() > Duration::from_millis(3600) {
             0.55
         } else {
             1.0
@@ -1841,24 +1953,168 @@ impl App {
         } else {
             Color32::from_rgb(0x7F, 0x1D, 0x1D)
         };
-        let text = fit_to_width(ctx, &t.text, regular(13.0), 640.0);
+        let mut clicked = false;
         egui::Area::new(egui::Id::new("toast"))
             .order(egui::Order::Foreground)
             .anchor(Align2::CENTER_BOTTOM, [0.0, -26.0])
-            .interactable(false)
+            .interactable(true)
             .show(ctx, |ui| {
+                ui.set_max_width(680.0);
                 egui::Frame::none()
                     .fill(bg.gamma_multiply(fade))
                     .rounding(Rounding::same(12.0))
                     .inner_margin(egui::Margin::symmetric(18.0, 10.0))
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(text)
-                                .font(regular(13.0))
-                                .color(Color32::WHITE),
+                        // 完整换行显示，绝不截断错误信息 / 错误代码
+                        let resp = ui.add(
+                            egui::Label::new(
+                                RichText::new(&t.text)
+                                    .font(regular(13.0))
+                                    .color(Color32::WHITE),
+                            )
+                            .wrap()
+                            .sense(egui::Sense::click()),
                         );
+                        if t.sticky {
+                            ui.label(
+                                RichText::new(if t.failure_id.is_some() {
+                                    "点击查看详情"
+                                } else {
+                                    "点击关闭"
+                                })
+                                .font(regular(10.5))
+                                .color(Color32::from_rgb(0xE6, 0xC9, 0xC9)),
+                            );
+                        }
+                        if resp.clicked() {
+                            clicked = true;
+                        }
                     });
             });
+        if clicked {
+            if let Some(id) = t.failure_id {
+                self.failure_view = Some(id);
+            }
+            self.toast = None;
+        }
+    }
+
+    // ---- 安装失败详情弹窗（显示错误代码，可复制 / 重试） --------------------
+    fn draw_failure_dialog(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.failure_view.clone() else {
+            return;
+        };
+        let Some(f) = self.failures.get(&id).cloned() else {
+            self.failure_view = None;
+            return;
+        };
+        let name = self
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| id.clone());
+        let mut open = true;
+        let mut do_copy = false;
+        let mut do_close = false;
+        let mut do_retry = false;
+        egui::Window::new(format!("安装失败 · {name}"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(480.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(C_CARD)
+                    .rounding(Rounding::same(16.0))
+                    .inner_margin(egui::Margin::same(22.0))
+                    .stroke(sw(1.0, C_BORDER)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.label(
+                    RichText::new("错误详情（含错误代码）")
+                        .font(bold_font(14.0))
+                        .color(C_TEXT),
+                );
+                ui.add_space(4.0);
+                egui::Frame::none()
+                    .fill(C_RED_SOFT)
+                    .rounding(Rounding::same(10.0))
+                    .stroke(sw(1.0, Color32::from_rgb(0xF3, 0xC7, 0xC7)))
+                    .inner_margin(egui::Margin::symmetric(14.0, 12.0))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&f.message)
+                                    .font(regular(13.5))
+                                    .color(C_RED),
+                            )
+                            .wrap(),
+                        );
+                    });
+                ui.add_space(10.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("常见原因：该软件不支持静默安装参数、安装目录不可写、UAC 被取消，或被安全软件拦截。")
+                            .font(regular(11.5))
+                            .color(C_MUTED),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(12.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 32.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if pill(
+                            ui,
+                            "关闭",
+                            Color32::from_rgb(0xF1, 0xF2, 0xF6),
+                            Color32::from_rgb(0xE4, 0xE6, 0xEE),
+                            C_TEXT,
+                        )
+                        .clicked()
+                        {
+                            do_close = true;
+                        }
+                        if pill(
+                            ui,
+                            "复制错误信息",
+                            C_ACCENT_SOFT,
+                            Color32::from_rgb(0xD9, 0xDF, 0xFF),
+                            C_ACCENT,
+                        )
+                        .clicked()
+                        {
+                            do_copy = true;
+                        }
+                        if pill(ui, "重试安装", C_ACCENT, C_ACCENT_HOVER, Color32::WHITE).clicked() {
+                            do_retry = true;
+                        }
+                    },
+                );
+            });
+        if do_copy {
+            ctx.copy_text(format!("{name} 安装失败：{}", f.message));
+            self.toast("错误信息已复制到剪贴板", true);
+        }
+        if do_retry {
+            if let Some(it) = self.items.iter().find(|i| i.id == id).cloned() {
+                self.failure_view = None;
+                self.toast = None;
+                self.install_prompt = Some(InstallPrompt {
+                    item: it.clone(),
+                    dir: self.paths.app_dir(&it).to_string_lossy().to_string(),
+                });
+            } else {
+                self.failure_view = None;
+            }
+        }
+        if do_close || !open {
+            self.failure_view = None;
+        }
     }
 
     // ---- 单个安装前的确认弹窗：可改这一款的安装位置 ------------------------
@@ -1908,6 +2164,20 @@ impl App {
                         do_default = true;
                     }
                 });
+                // 实时校验目录：不合法就在弹窗里直接说明原因
+                if !p.dir.trim().is_empty() {
+                    if let Err(e) = crate::model::validate_install_dir(&p.dir) {
+                        ui.add_space(8.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("目录不可用：{e}"))
+                                    .font(regular(11.5))
+                                    .color(C_RED),
+                            )
+                            .wrap(),
+                        );
+                    }
+                }
                 if !install::honors_dir(&p.item) || p.item.installer == "msi" {
                     ui.add_space(8.0);
                     let tip = if !install::honors_dir(&p.item) {
@@ -1916,6 +2186,16 @@ impl App {
                         "提示：MSI 安装包会尽量按这个目录安装，个别软件可能忽略。"
                     };
                     ui.label(RichText::new(tip).font(regular(11.5)).color(C_AMBER));
+                } else if p.item.silent_args.is_empty() && p.item.installer != "portable" {
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("提示：这款软件会弹出官方安装向导，请在向导里完成安装；安装目录已尽量按上面的路径预设。")
+                                .font(regular(11.5))
+                                .color(C_MUTED),
+                        )
+                        .wrap(),
+                    );
                 } else if p.item.installer == "portable" {
                     ui.add_space(8.0);
                     ui.label(RichText::new("提示：绿色版会直接放进这个文件夹；卸载时只删除程序文件，不会删除文件夹里的其他内容。").font(regular(11.5)).color(C_MUTED));
@@ -1945,13 +2225,15 @@ impl App {
             p.dir = self.paths.app_dir(&p.item).to_string_lossy().to_string();
         }
         if do_start {
-            let d = normalize_windows_path(&p.dir);
-            if d.is_empty() {
-                self.toast("安装位置不能为空", false);
-            } else {
-                self.install_prompt = None;
-                self.start_install(vec![p.item.clone()], Some(d));
-                return;
+            match crate::model::validate_install_dir(&p.dir) {
+                Ok(d) => {
+                    self.install_prompt = None;
+                    self.start_install(vec![p.item.clone()], Some(d));
+                    return;
+                }
+                Err(e) => {
+                    self.toast_sticky(format!("安装目录不可用：{e}"), None);
+                }
             }
         }
         if do_cancel || !open {
@@ -2193,29 +2475,4 @@ fn pill(ui: &mut Ui, label: &str, fill: Color32, hover: Color32, fg: Color32) ->
         fg,
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-fn fit_to_width(ctx: &egui::Context, text: &str, font: FontId, max_w: f32) -> String {
-    let w = ctx.fonts(|f| {
-        f.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE)
-            .size()
-            .x
-    });
-    if w <= max_w {
-        return text.to_string();
-    }
-    let mut s = text.to_string();
-    while s.chars().count() > 1 {
-        s.pop();
-        let t = format!("{s}…");
-        let tw = ctx.fonts(|f| {
-            f.layout_no_wrap(t.clone(), font.clone(), Color32::WHITE)
-                .size()
-                .x
-        });
-        if tw <= max_w {
-            return t;
-        }
-    }
-    "…".into()
 }

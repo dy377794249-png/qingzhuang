@@ -12,6 +12,12 @@ pub enum Phase {
     Installing,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoneKind {
+    Install,
+    Uninstall,
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub enum Ev {
@@ -27,8 +33,12 @@ pub enum Ev {
         id: String,
         ok: bool,
         message: String,
+        kind: DoneKind,
     },
-    Toast(String),
+    Toast {
+        text: String,
+        ok: bool,
+    },
     /// 精简组件：Appx 包列表扫描完成（PackageFamilyName）
     CompScanDone(Vec<String>),
     CompDone {
@@ -41,10 +51,19 @@ pub enum Ev {
 }
 
 /// 交给提权子进程（--worker）执行的最小任务
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Job {
     pub program: String,
+    /// 旧格式：普通参数列表（兼容旧版残留的任务文件）
+    #[serde(default)]
     pub args: Vec<String>,
+    /// 已按各安装器要求拼好的完整参数字符串：worker 用 raw_arg 原样传给安装器，
+    /// 不再经过 Rust 的"含空格就整体加引号"处理（那会破坏 NSIS `/D=` 等参数）
+    #[serde(default)]
+    pub raw_args: String,
+    /// 启动安装器前需要（以管理员身份）确保存在的安装目录
+    #[serde(default)]
+    pub ensure_dir: String,
 }
 
 fn send(tx: &Sender<Ev>, ev: Ev) {
@@ -68,30 +87,65 @@ fn progress(tx: &Sender<Ev>, id: &str, phase: Phase, got: u64, total: Option<u64
 // 提权子进程
 // ---------------------------------------------------------------------------
 
-/// 以管理员身份启动一个任务并等它结束；退出码写入 <job>.result
-pub fn launch_elevated_job(job_path: &Path) -> Result<(), String> {
+/// 以管理员身份启动一个任务并等它结束；返回 worker 进程自身的退出码
+pub fn launch_elevated_job(job_path: &Path) -> Result<i32, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let params = format!("--worker \"{}\"", job_path.to_string_lossy());
     // worker 本身是无窗口的 GUI 程序；这里用正常显示方式启动，
     // 以便没有静默参数的「交互式安装器」能正常把向导窗口弹出来
-    shell_execute_wait(&exe.to_string_lossy(), &params, "runas", true).map(|_| ())
+    shell_execute_wait(&exe.to_string_lossy(), &params, "runas", true)
 }
 
-/// --worker 入口：读 job、跑进程、写结果文件
+/// 结果文件协议：纯数字 = 安装器退出码；`ERR:<原因>` = worker 阶段失败；其余/缺失 = 没有回传
+fn parse_job_result(text: &str) -> Option<Result<i32, String>> {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Ok(code) = t.parse::<i32>() {
+        return Some(Ok(code));
+    }
+    if let Some(msg) = t.strip_prefix("ERR:") {
+        return Some(Err(msg.trim().to_string()));
+    }
+    None
+}
+
+/// --worker 入口：读 job、准备目录、跑安装器、把结果写入 <job>.result
 pub fn run_worker(job_path: &str) {
-    let code = (|| -> i32 {
-        let Ok(text) = std::fs::read_to_string(job_path) else {
-            return -90;
-        };
-        let Ok(job) = serde_json::from_str::<Job>(&text) else {
-            return -91;
-        };
-        match Command::new(&job.program).args(&job.args).status() {
-            Ok(s) => s.code().unwrap_or(-1),
-            Err(_) => -2,
+    let result_path = format!("{job_path}.result");
+    let outcome = (|| -> Result<i32, String> {
+        let text =
+            std::fs::read_to_string(job_path).map_err(|e| format!("读取任务文件失败: {e}"))?;
+        let job: Job = serde_json::from_str(&text).map_err(|e| format!("解析任务文件失败: {e}"))?;
+        if !job.ensure_dir.trim().is_empty() {
+            std::fs::create_dir_all(&job.ensure_dir)
+                .map_err(|e| format!("创建安装目录失败（{}）：{e}", job.ensure_dir))?;
+        }
+        let mut cmd = Command::new(&job.program);
+        if !job.raw_args.is_empty() {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.raw_arg(&job.raw_args);
+            }
+            #[cfg(not(windows))]
+            {
+                cmd.args(job.raw_args.split_whitespace());
+            }
+        } else {
+            cmd.args(&job.args);
+        }
+        match cmd.status() {
+            Ok(s) => Ok(s.code().unwrap_or(-1)),
+            Err(e) => Err(format!("无法启动安装程序（{}）：{e}", job.program)),
         }
     })();
-    let _ = std::fs::write(format!("{job_path}.result"), code.to_string());
+    let text = match outcome {
+        Ok(code) => code.to_string(),
+        Err(msg) => format!("ERR:{msg}"),
+    };
+    let _ = std::fs::write(&result_path, text);
 }
 
 /// 写一份 job 并提权执行，返回 worker 记录的退出码
@@ -105,13 +159,17 @@ pub fn run_elevated_job(paths: &Paths, tag: &str, job: &Job) -> Result<Option<i3
     )
     .map_err(|e| format!("写任务文件失败: {e}"))?;
     let r = launch_elevated_job(&job_path);
-    let code = std::fs::read_to_string(&result_path)
+    let outcome = std::fs::read_to_string(&result_path)
         .ok()
-        .and_then(|s| s.trim().parse::<i32>().ok());
+        .and_then(|s| parse_job_result(&s));
     let _ = std::fs::remove_file(&job_path);
     let _ = std::fs::remove_file(&result_path);
     r?;
-    Ok(code)
+    match outcome {
+        Some(Ok(code)) => Ok(Some(code)),
+        Some(Err(e)) => Err(e),
+        None => Ok(None),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -123,18 +181,32 @@ pub fn install_queue(paths: Paths, items: Vec<Item>, dir_override: Option<String
         paths.ensure();
         let mut ok_count = 0usize;
         let mut fail_count = 0usize;
-        // 单个安装时用户可以临时指定目录；批量安装走每款软件的默认目录
-        let target: Option<PathBuf> = dir_override.and_then(|d| {
-            let d = crate::model::normalize_windows_path(&d);
-            if d.is_empty() {
-                None
-            } else {
-                let p = PathBuf::from(d);
-                let _ = std::fs::create_dir_all(&p);
-                Some(p)
+        // 单个安装时用户可以临时指定目录；批量安装走每款软件的默认目录。
+        // 路径先校验：不合法立刻报出具体原因，避免白白下载安装包。
+        let mut target: Option<PathBuf> = None;
+        let mut target_err: Option<String> = None;
+        if let Some(d) = dir_override.as_deref() {
+            if !d.trim().is_empty() {
+                match crate::model::validate_install_dir(d) {
+                    Ok(norm) => target = Some(PathBuf::from(norm)),
+                    Err(e) => target_err = Some(e),
+                }
             }
-        });
+        }
         for it in items {
+            if let Some(e) = &target_err {
+                fail_count += 1;
+                send(
+                    &tx,
+                    Ev::Done {
+                        id: it.id.clone(),
+                        ok: false,
+                        message: e.clone(),
+                        kind: DoneKind::Install,
+                    },
+                );
+                continue;
+            }
             send(&tx, Ev::Started(it.id.clone()));
             match install_one(&paths, &it, target.as_deref(), &tx) {
                 Ok(msg) => {
@@ -145,6 +217,7 @@ pub fn install_queue(paths: Paths, items: Vec<Item>, dir_override: Option<String
                             id: it.id.clone(),
                             ok: true,
                             message: msg,
+                            kind: DoneKind::Install,
                         },
                     );
                 }
@@ -156,6 +229,7 @@ pub fn install_queue(paths: Paths, items: Vec<Item>, dir_override: Option<String
                             id: it.id.clone(),
                             ok: false,
                             message: e,
+                            kind: DoneKind::Install,
                         },
                     );
                 }
@@ -164,9 +238,15 @@ pub fn install_queue(paths: Paths, items: Vec<Item>, dir_override: Option<String
         let msg = if fail_count == 0 {
             format!("全部完成，共安装 {ok_count} 个")
         } else {
-            format!("完成：成功 {ok_count} 个，失败 {fail_count} 个")
+            format!("完成：成功 {ok_count} 个，失败 {fail_count} 个（点击失败的软件查看错误代码）")
         };
-        send(&tx, Ev::Toast(msg));
+        send(
+            &tx,
+            Ev::Toast {
+                text: msg,
+                ok: fail_count == 0,
+            },
+        );
     });
 }
 
@@ -179,18 +259,83 @@ pub fn honors_dir(it: &Item) -> bool {
     }
 }
 
-/// 生成「把安装目录告诉安装器」的参数：
-/// 清单里写了 dirArgs 模板就按模板（{dir} 替换成目录）；否则按 installer 类型自动给
-fn dir_args_for(it: &Item, dir: &Path) -> Vec<String> {
-    let d = dir.to_string_lossy().to_string();
+/// Windows 命令行单个参数的转义（与 Rust 标准库规则一致）
+fn quote_win_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(|c| matches!(c, ' ' | '\t' | '"')) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                if backslashes > 0 {
+                    out.push_str(&"\\".repeat(backslashes));
+                    backslashes = 0;
+                }
+                out.push(ch);
+            }
+        }
+    }
+    if backslashes > 0 {
+        out.push_str(&"\\".repeat(backslashes * 2));
+    }
+    out.push('"');
+    out
+}
+
+/// 生成「把安装目录告诉安装器」的原始参数（不经过自动加引号）：
+/// 清单里写了 dirArgs 模板就按模板（{dir} 替换成目录）；否则按 installer 类型自动给。
+/// NSIS 的 `/D=` 必须原样放在最后且不能带引号；Inno / MSI 的目录参数需要自己带引号。
+fn dir_args_raw(it: &Item, dir: &str) -> Vec<String> {
     if !it.dir_args.is_empty() {
-        return it.dir_args.iter().map(|a| a.replace("{dir}", &d)).collect();
+        return it
+            .dir_args
+            .iter()
+            .map(|a| a.replace("{dir}", dir))
+            .collect();
     }
     match it.installer.as_str() {
-        "nsis" => vec![format!("/D={d}")],
-        "inno" => vec![format!("/DIR=\"{d}\"")],
-        "msi" => vec![format!("INSTALLDIR=\"{d}\"")],
+        "nsis" => vec![format!("/D={dir}")],
+        "inno" => vec![format!("/DIR=\"{dir}\"")],
+        "msi" => vec![format!("INSTALLDIR=\"{dir}\"")],
         _ => Vec::new(),
+    }
+}
+
+/// 拼出交给提权 worker 的完整任务：普通参数按 Windows 规则转义，
+/// 目录参数原样拼在最后，worker 用 raw_arg 一次性传给安装器。
+pub fn build_install_job(it: &Item, dest: &Path, dir: &Path) -> Job {
+    let dir_text = dir.to_string_lossy().to_string();
+    let mut raw_parts: Vec<String> = Vec::new();
+    let program = if it.installer == "msi" {
+        raw_parts.push("/i".to_string());
+        raw_parts.push(quote_win_arg(&dest.to_string_lossy()));
+        for a in &it.silent_args {
+            raw_parts.push(quote_win_arg(a));
+        }
+        "msiexec.exe".to_string()
+    } else {
+        for a in &it.silent_args {
+            raw_parts.push(quote_win_arg(a));
+        }
+        dest.to_string_lossy().to_string()
+    };
+    // 目录参数必须是最后一批（NSIS 规定 /D= 必须位于命令行最后）
+    for a in dir_args_raw(it, &dir_text) {
+        raw_parts.push(a);
+    }
+    Job {
+        program,
+        args: Vec::new(),
+        raw_args: raw_parts.join(" "),
+        ensure_dir: dir_text,
     }
 }
 
@@ -235,6 +380,12 @@ fn install_one(
     if it.url.is_empty() {
         return Err("清单里还没有这条的下载地址".into());
     }
+    // 先确定并校验安装目录：路径不合法时在下载前就报错，省得白下载几十 MB
+    let raw_dir = match target {
+        Some(p) => p.to_string_lossy().to_string(),
+        None => paths.app_dir(it).to_string_lossy().to_string(),
+    };
+    let dir = PathBuf::from(crate::model::validate_install_dir(&raw_dir)?);
     let file_name = file_name_from_url(&it.url, &it.id);
     let dest = paths.cache_file_for(it, &file_name);
 
@@ -284,30 +435,11 @@ fn install_one(
         }
     }
 
-    let dir = match target {
-        Some(p) => p.to_path_buf(),
-        None => paths.app_dir(it),
-    };
-
     if it.installer == "portable" {
         return install_portable(paths, it, &dest, &dir);
     }
 
-    let dir_args = dir_args_for(it, &dir);
-    let (program, args) = match it.installer.as_str() {
-        "msi" => {
-            let mut v = vec!["/i".to_string(), dest.to_string_lossy().to_string()];
-            v.extend(it.silent_args.iter().cloned());
-            v.extend(dir_args);
-            ("msiexec.exe".to_string(), v)
-        }
-        _ => {
-            let mut v = it.silent_args.clone();
-            v.extend(dir_args);
-            (dest.to_string_lossy().to_string(), v)
-        }
-    };
-    let job = Job { program, args };
+    let job = build_install_job(it, &dest, &dir);
     let job_path = paths.cache().join(format!("job-{}.json", it.id));
     let result_path = PathBuf::from(format!("{}.result", job_path.display()));
     let _ = std::fs::remove_file(&result_path);
@@ -326,28 +458,39 @@ fn install_one(
         "等待管理员授权，弹窗请点「是」",
     );
     let launch = launch_elevated_job(&job_path);
-    progress(tx, &it.id, Phase::Installing, 0, None, "正在安装");
-    let code = std::fs::read_to_string(&result_path)
+    let interactive = it.silent_args.is_empty();
+    progress(
+        tx,
+        &it.id,
+        Phase::Installing,
+        0,
+        None,
+        if interactive {
+            "正在安装：请在弹出的安装向导中完成"
+        } else {
+            "正在安装"
+        },
+    );
+    let outcome = std::fs::read_to_string(&result_path)
         .ok()
-        .and_then(|s| s.trim().parse::<i32>().ok());
+        .and_then(|s| parse_job_result(&s));
     let _ = std::fs::remove_file(&job_path);
     let _ = std::fs::remove_file(&result_path);
-    launch?;
+    let worker_code = launch?;
 
-    match code {
-        Some(c) if c == 0 || c == 3010 || c == 1641 => {
+    match outcome {
+        Some(Ok(c)) if c == 0 || c == 3010 || c == 1641 => {
             cleanup_cache_entry(paths, &dest);
             Ok("安装完成".into())
         }
-        Some(c) => {
-            // 安装器明确报错：把这次下载的包清掉，避免下次继续复用坏包
-            cleanup_cache_entry(paths, &dest);
-            Err(format!("安装器退出代码 {c}"))
+        Some(Ok(c)) => {
+            // 安装器明确报错：保留缓存包，方便用户修正后直接重试；错误信息带退出码与十六进制
+            Err(format!("安装器退出代码 {c}（0x{:08X}）", c as u32))
         }
-        None => {
-            cleanup_cache_entry(paths, &dest);
-            Err("安装器没有回传结果".into())
-        }
+        Some(Err(msg)) => Err(msg),
+        None => Err(format!(
+            "安装器没有回传结果（提权进程退出码 {worker_code}，可能被安全软件拦截或安装器被强制结束）"
+        )),
     }
 }
 
@@ -448,6 +591,7 @@ pub fn uninstall_queue(paths: Paths, job: (String, Item, Option<String>), tx: Se
                     id,
                     ok: true,
                     message: m,
+                    kind: DoneKind::Uninstall,
                 },
             ),
             Err(e) => send(
@@ -456,6 +600,7 @@ pub fn uninstall_queue(paths: Paths, job: (String, Item, Option<String>), tx: Se
                     id,
                     ok: false,
                     message: e,
+                    kind: DoneKind::Uninstall,
                 },
             ),
         }
@@ -502,7 +647,7 @@ fn uninstall_one(paths: &Paths, it: &Item, uninstall: Option<&str>) -> Result<St
     if code == 0 || code == 3010 || code == 1641 {
         Ok("已卸载".into())
     } else {
-        Err(format!("卸载程序退出代码 {code}"))
+        Err(format!("卸载程序退出代码 {code}（0x{:08X}）", code as u32))
     }
 }
 
@@ -574,8 +719,8 @@ pub fn shell_execute_wait(
         if ShellExecuteExW(&mut sei) == 0 {
             let e = std::io::Error::last_os_error();
             return Err(match e.raw_os_error().unwrap_or(0) {
-                1223 => "已取消管理员授权".to_string(),
-                c => format!("启动失败（错误 {c}）"),
+                1223 => "已取消管理员授权（错误代码 1223）".to_string(),
+                c => format!("启动失败（错误代码 {c}）"),
             });
         }
         if sei.hProcess.is_null() {
@@ -864,5 +1009,93 @@ mod tests {
         cleanup_cache_entry(&paths, &outside);
         assert!(outside.exists(), "缓存目录以外的文件绝不能删");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn install_job_nsis_keeps_dash_d_unquoted_even_with_spaces() {
+        let mut it = Item::default_sample();
+        it.id = "huorong".into();
+        it.installer = "nsis".into();
+        it.silent_args = vec!["/S".into()];
+        let job = build_install_job(
+            &it,
+            Path::new(r"D:\Program Files\Cache\huorong\setup.exe"),
+            Path::new(r"D:\Program Files\火绒安全软件"),
+        );
+        assert_eq!(job.program, r"D:\Program Files\Cache\huorong\setup.exe");
+        assert_eq!(job.raw_args, r#"/S /D=D:\Program Files\火绒安全软件"#);
+        assert_eq!(job.ensure_dir, r"D:\Program Files\火绒安全软件");
+    }
+
+    #[test]
+    fn install_job_inno_quotes_dir_and_keeps_silent_flags() {
+        let mut it = Item::default_sample();
+        it.installer = "inno".into();
+        it.silent_args = vec!["/VERYSILENT".into(), "/SUPPRESSMSGBOXES".into()];
+        let job = build_install_job(
+            &it,
+            Path::new(r"C:\dl\app.exe"),
+            Path::new(r"D:\My Apps\工具"),
+        );
+        assert_eq!(
+            job.raw_args,
+            "/VERYSILENT /SUPPRESSMSGBOXES /DIR=\"D:\\My Apps\\工具\""
+        );
+    }
+
+    #[test]
+    fn install_job_msi_uses_msiexec_and_install_dir() {
+        let mut it = Item::default_sample();
+        it.installer = "msi".into();
+        it.silent_args = vec!["/qn".into(), "/norestart".into()];
+        let job = build_install_job(
+            &it,
+            Path::new(r"D:\Program Files\Cache\a.msi"),
+            Path::new(r"D:\Program Files\App"),
+        );
+        assert_eq!(job.program, "msiexec.exe");
+        assert_eq!(
+            job.raw_args,
+            r#"/i "D:\Program Files\Cache\a.msi" /qn /norestart INSTALLDIR="D:\Program Files\App""#
+        );
+    }
+
+    #[test]
+    fn install_job_interactive_has_no_silent_flags_but_keeps_dir() {
+        let mut it = Item::default_sample();
+        it.installer = "nsis".into();
+        it.silent_args.clear();
+        let job = build_install_job(&it, Path::new(r"C:\x.exe"), Path::new(r"D:\Apps\Foo"));
+        assert_eq!(job.raw_args, r"/D=D:\Apps\Foo");
+    }
+
+    #[test]
+    fn install_job_custom_dir_args_template() {
+        let mut it = Item::default_sample();
+        it.installer = "custom".into();
+        it.silent_args = vec!["-silent".into()];
+        it.dir_args = vec!["/DIR={dir}".into(), "-done".into()];
+        let job = build_install_job(&it, Path::new(r"C:\x.exe"), Path::new(r"D:\My App"));
+        assert_eq!(job.raw_args, "-silent /DIR=D:\\My App -done");
+    }
+
+    #[test]
+    fn parse_job_result_handles_code_and_worker_error() {
+        assert_eq!(parse_job_result("0"), Some(Ok(0)));
+        assert_eq!(parse_job_result(" 2 \n"), Some(Ok(2)));
+        assert_eq!(
+            parse_job_result("ERR:创建安装目录失败"),
+            Some(Err("创建安装目录失败".into()))
+        );
+        assert_eq!(parse_job_result(""), None);
+        assert_eq!(parse_job_result("garbage"), None);
+    }
+
+    #[test]
+    fn quote_win_arg_matches_windows_rules() {
+        assert_eq!(quote_win_arg("/S"), "/S");
+        assert_eq!(quote_win_arg("D:\\My App"), "\"D:\\My App\"");
+        assert_eq!(quote_win_arg(""), "\"\"");
+        assert_eq!(quote_win_arg("a\"b"), "\"a\\\"b\"");
     }
 }

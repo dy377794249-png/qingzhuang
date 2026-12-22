@@ -6,9 +6,7 @@
   "version": "6.0.13.4",
   "size": 68.8,
   "installer": "nsis",
-  "silentArgs": [
-    "/S"
-  ],
+  "silentArgs": [],
   "detect": {
     "keyName": "HuorongSysdiag",
     "displayName": "火绒安全软件"
@@ -16,5 +14,5 @@
   "url": "https://down5.huorong.cn/sysdiag-all-x64-6.0.13.4-2026.12.13.1.exe",
   "homepage": "https://www.huorong.cn/",
   "status": "verified",
-  "note": "版本化直链，发新版本要改文件名"
+  "note": "火绒个人版自 5.0.11.0 起不再支持 /S 静默安装（官方论坛确认）；silentArgs 留空，由官方安装向导完成安装，/D 会预设安装目录。版本化直链，发新版本要改文件名"
 }
