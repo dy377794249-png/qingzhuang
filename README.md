@@ -83,7 +83,7 @@ git add -A && git commit -m "add: 微信" && git push
 
 **自动化**：`.github/workflows/check.yml` 每次改动 `apps/` 等清单路径、以及每天北京时间 06:00 自动跑规则校验 + 重建清单 + 联网验链，报告写入运行摘要并上传为附件；网页改了 `apps/*.json` 忘了 `build` 会自动重建并提交。GitHub runner 在海外，个别国内 CDN 偶尔超时，所以 CI 用 `--no-fail` 只记录不标红；本机跑 `check --online` 仍是失败返回退出码 1（可配 Windows 任务计划定时跑）。
 
-**换个 AI Agent 接管**：把 [`SKILL.md`](SKILL.md) 交给它即可，里面写清了规则、命令、每种任务的步骤和“别人复制整套软件商店”的做法。
+**换个 AI Agent 接管**：把 [`SKILL.md`](SKILL.md) 交给它即可，里面写清了规则、命令、每种任务的步骤和“别人复制整套软件商店”的做法。如果对方完全不懂电脑，SKILL 的「任务 0」是给 AI 照着念的傻瓜带练流程：从注册 GitHub、Fork、启用自动任务到在「轻装」里填自己的仓库地址，一步一点哪里都写好了。
 
 **别人想拿这个仓库搭自己的软件商店**：见 [`SKILL.md`](SKILL.md) 任务 5 —— Fork 本仓库 → 启用 Actions → 按规则改 `apps/*.json` + `build` → 在轻装「设置 → 清单仓库」填 `https://github.com/<你>/<仓库名>` → 保存并拉取；想改默认地址 / 名字 / 图标再改 `qingzhuang/src/model.rs` 等重新编译。
 
