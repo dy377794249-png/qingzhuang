@@ -5,10 +5,9 @@
   "category": "图像影音",
   "version": "3.6.0",
   "size": 8.1,
-  "installer": "nsis",
-  "silentArgs": [
-    "/S"
-  ],
+  "installer": "custom",
+  "silentArgs": [],
+  "fileName": "GuoHeView_v3.6.0.141-安装包.exe",
   "detect": {
     "keyName": "GuoheView",
     "displayName": "GuoheView"
@@ -16,5 +15,5 @@
   "url": "https://rj.lovestu.com/api/v1/release-files/269/download",
   "homepage": "https://pic.ghxi.com/zh/download",
   "status": "verified",
-  "note": "官网下载接口 rj.lovestu.com/download/gh_view 返回的稳定版（文件 id 269，原文件名 GuoHeView_v3.6.0.141-安装包.exe，NSIS 8.1MB）；id 随版本变"
+  "note": "安装器不支持静默安装（/S 会空跑退出 0 而不安装），silentArgs 留空走官方安装向导，向导内可自行选择安装目录（默认 C:\\Program Files\\GuoheView）；安装器还会校验自身文件名，用 fileName 指定原名按原样保存。官网接口 302 到 rf_*.exe（文件 id 269）；id 随版本变"
 }

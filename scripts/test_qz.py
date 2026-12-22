@@ -53,6 +53,16 @@ class ValidateAppTest(unittest.TestCase):
         errs = qz.validate_app(app, "demo-app")
         self.assertTrue(any("规则外的字段" in e for e in errs))
 
+    def test_filename_optional_and_format_checked(self):
+        app = base_app()
+        self.assertEqual(qz.validate_app(app, "demo-app"), [])
+        app["fileName"] = "GuoHeView_v3.6.0.141-安装包.exe"
+        self.assertEqual(qz.validate_app(app, "demo-app"), [])
+        app["fileName"] = "sub/Installer.exe"
+        self.assertTrue(any("fileName" in e for e in qz.validate_app(app, "demo-app")))
+        app["fileName"] = "Installer"
+        self.assertTrue(any("fileName" in e for e in qz.validate_app(app, "demo-app")))
+
     def test_portable_cannot_have_dir_args(self):
         app = base_app()
         app["installer"] = "portable"
@@ -80,6 +90,15 @@ class CanonicalTest(unittest.TestCase):
         app = copy.deepcopy(base_app())
         app["sha256"] = "1234"
         self.assertTrue(qz.validate_app(app, "demo-app"))
+
+    def test_filename_canonicalized_and_omitted_when_empty(self):
+        self.assertEqual(qz.canonical_item(base_app())["fileName"], "")
+        form = qz.file_form(qz.canonical_item(base_app()))
+        self.assertNotIn("fileName", form)
+        app = base_app()
+        app["fileName"] = "Setup-安装包.exe"
+        form = qz.file_form(qz.canonical_item(app))
+        self.assertEqual(form["fileName"], "Setup-安装包.exe")
 
 
 if __name__ == "__main__":

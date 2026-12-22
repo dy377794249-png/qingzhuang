@@ -57,6 +57,9 @@ pub struct Item {
     /// 可选：主安装包的 SHA-256（64 位十六进制）；填写后客户端下载完会校验
     #[serde(default)]
     pub sha256: String,
+    /// 可选：下载保存时使用的文件名（有些安装器会校验自身文件名）；留空则按下载地址推导
+    #[serde(default)]
+    pub file_name: String,
     #[serde(default)]
     pub mirrors: Vec<String>,
     #[serde(default)]
@@ -93,6 +96,7 @@ impl Item {
             detect: Detect::default(),
             url: String::new(),
             sha256: String::new(),
+            file_name: String::new(),
             mirrors: Vec::new(),
             homepage: String::new(),
             status: String::new(),
@@ -359,13 +363,40 @@ pub fn cache_key(it: &Item) -> String {
     format!("{ver}-{:08x}", (h ^ (h >> 32)) as u32)
 }
 
-/// 绿色版落地后应使用的 exe 文件名：优先沿用下载地址里的文件名，不像 exe 就用 <id>.exe。
+/// 绿色版落地后应使用的 exe 文件名：优先用清单指定的 fileName，否则沿用下载地址里的文件名，
+/// 不像 exe 就用 <id>.exe。
 pub fn expected_portable_exe_name(it: &Item) -> String {
-    let mut name = file_name_from_url(&it.url, &format!("{}.exe", it.id));
+    let mut name = download_file_name(it);
     if !name.to_ascii_lowercase().ends_with(".exe") {
         name = format!("{}.exe", it.id);
     }
     name
+}
+
+/// 清洗清单里的 fileName：只保留文件名部分，去掉路径分隔符、控制字符和 Windows 非法字符，
+/// 防止通过清单字段把文件写到缓存目录以外。结果为空时回退 fallback。
+pub fn safe_file_name(raw: &str, fallback: &str) -> String {
+    let base = raw.rsplit(['\\', '/']).next().unwrap_or("");
+    let clean: String = base
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .collect();
+    let clean = clean.trim().trim_end_matches('.').trim();
+    if clean.is_empty() || clean == "." || clean == ".." {
+        fallback.to_string()
+    } else {
+        clean.to_string()
+    }
+}
+
+/// 下载保存时用的文件名：清单写了 fileName 就用它（清洗后），否则按 URL 推导
+pub fn download_file_name(it: &Item) -> String {
+    let raw = it.file_name.trim();
+    if raw.is_empty() {
+        file_name_from_url(&it.url, &it.id)
+    } else {
+        safe_file_name(raw, &format!("{}.exe", it.id))
+    }
 }
 
 /// 在一个目录里找绿色版 exe：优先精确匹配期望文件名，否则只有目录里恰好一个 exe 时才返回。
@@ -733,5 +764,28 @@ mod tests {
             file_name_from_url("https://x.com/My%20App.exe", "myapp"),
             "My20App.exe"
         );
+    }
+
+    #[test]
+    fn download_file_name_prefers_manifest_file_name() {
+        let mut it = item_with("guoheview", "https://x.com/api/download", "3.6.0");
+        it.file_name = "GuoHeView_v3.6.0.141-安装包.exe".into();
+        assert_eq!(download_file_name(&it), "GuoHeView_v3.6.0.141-安装包.exe");
+        it.file_name = r"..\..\evil\Installer.exe".into();
+        assert_eq!(download_file_name(&it), "Installer.exe");
+        it.file_name = "   ".into();
+        assert_eq!(download_file_name(&it), "guoheview.exe");
+    }
+
+    #[test]
+    fn safe_file_name_keeps_original_name_and_blocks_paths() {
+        assert_eq!(
+            safe_file_name("GuoHeView_v3.6.0.141-安装包.exe", "fb"),
+            "GuoHeView_v3.6.0.141-安装包.exe"
+        );
+        assert_eq!(safe_file_name(r"C:\x\a.exe", "fb"), "a.exe");
+        assert_eq!(safe_file_name("a/b:c.exe", "fb"), "bc.exe");
+        assert_eq!(safe_file_name("..", "fb"), "fb");
+        assert_eq!(safe_file_name("", "fb"), "fb");
     }
 }

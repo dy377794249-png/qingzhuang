@@ -55,6 +55,10 @@
       "pattern": "^([0-9a-fA-F]{64})?$",
       "description": "可选。主安装包的 SHA-256（64 位十六进制，可留空）；填写后客户端下载完成会校验，防止下到被篡改或不完整的文件。可用 python scripts/qz.py hash <url> 获取"
     },
+    "fileName": {
+      "type": "string",
+      "description": "可选。下载保存时使用的文件名（只能写文件名本身，需带 .exe/.msi/.zip 等扩展名）。有些安装器会校验自身文件名，必须原样保存（如 GuoHeView_v3.6.0.141-安装包.exe）；留空则按下载地址推导"
+    },
     "mirrors": {
       "type": "array",
       "items": { "type": "string", "pattern": "^https?://" },

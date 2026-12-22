@@ -2178,7 +2178,17 @@ impl App {
                         );
                     }
                 }
-                if !install::honors_dir(&p.item) || p.item.installer == "msi" {
+                if p.item.silent_args.is_empty() && p.item.installer != "portable" {
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("提示：这款软件不支持静默安装，会弹出官方安装向导；请在向导里完成安装，并可在向导中选择安装位置。")
+                                .font(regular(11.5))
+                                .color(C_MUTED),
+                        )
+                        .wrap(),
+                    );
+                } else if !install::honors_dir(&p.item) || p.item.installer == "msi" {
                     ui.add_space(8.0);
                     let tip = if !install::honors_dir(&p.item) {
                         "提示：这款软件的官方安装器不认自定义目录，仍会装到它自己的默认位置。"
@@ -2186,16 +2196,6 @@ impl App {
                         "提示：MSI 安装包会尽量按这个目录安装，个别软件可能忽略。"
                     };
                     ui.label(RichText::new(tip).font(regular(11.5)).color(C_AMBER));
-                } else if p.item.silent_args.is_empty() && p.item.installer != "portable" {
-                    ui.add_space(8.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new("提示：这款软件会弹出官方安装向导，请在向导里完成安装；安装目录已尽量按上面的路径预设。")
-                                .font(regular(11.5))
-                                .color(C_MUTED),
-                        )
-                        .wrap(),
-                    );
                 } else if p.item.installer == "portable" {
                     ui.add_space(8.0);
                     ui.label(RichText::new("提示：绿色版会直接放进这个文件夹；卸载时只删除程序文件，不会删除文件夹里的其他内容。").font(regular(11.5)).color(C_MUTED));

@@ -8,6 +8,13 @@
 
 ![软件中心](截图/01-软件中心.png)
 
+## v0.2.4 新增（果核看图等校验文件名的安装器修复）
+
+- **清单新增 `fileName` 字段**：指定下载保存时使用的文件名（只能写文件名本身，需带扩展名）。有些安装器会校验自身文件名，改名就立即返回退出码 1（例如果核看图：必须按原文件名 `GuoHeView_v3.6.0.141-安装包.exe` 保存才能运行）。
+- **果核看图清单修正**：安装器禁用静默安装（`/S` 会空跑并退出 0 而不安装），改为 `silentArgs` 留空走官方安装向导（向导内可自行选择安装目录，默认 `C:\Program Files\GuoheView`），`installer` 设为 `custom` 不传它不认的 `/D`。
+- **交互安装提示更准确**：`silentArgs` 为空的软件在安装确认框里提示会弹出官方向导、可在向导中选择安装位置。
+- 清单工具 `qz.py` 支持 `--file-name`，`schema.md` / `schema/app.schema.json` / 模板同步补充字段说明。
+
 ## v0.2.3 新增（安装失败可见 + 任意安装目录修复）
 
 - **任意安装目录**：修复 NSIS `/D=`、Inno `/DIR=`、MSI `INSTALLDIR=` 参数在含空格 / 中文路径下被二次加引号导致安装失败的问题；目录参数改为按安装器规则原样拼接（worker 用 `raw_arg` 原样传给安装器），并在下载前校验路径（空路径、非法字符、盘符不存在、目标是文件都会直接给出具体原因）。
@@ -107,7 +114,7 @@ git add -A && git commit -m "add: 微信" && git push
 
 - 直接运行 `轻装.exe`（Windows 10 / 11 x64，免安装；配置与记录在 `%LOCALAPPDATA%\QingZhuang`，软件与缓存在 `D:\QingZhuang`，都可在设置里改）。
 - 安装、卸载、启用可选功能、恢复组件都会弹一次 UAC，需要点「是」。
-- 本仓库源码不包含编译产物；EXE 请在本地 `cargo build --release` 生成，或从 [Releases v0.2.3](https://github.com/dy377794249-png/qingzhuang/releases/tag/v0.2.3) 下载 `QingZhuang.exe`（3,921,920 字节，SHA-256 `0246b5c0215830b39fe5119210c63b9b7f824e2136019793d9c140ee05fd4ea4`）。
+- 本仓库源码不包含编译产物；EXE 请在本地 `cargo build --release` 生成，或从 [Releases v0.2.4](https://github.com/dy377794249-png/qingzhuang/releases/tag/v0.2.4) 下载 `QingZhuang.exe`（3,924,480 字节，SHA-256 `35a239f3654a3b7e711fcb4fc6200809fd2df8b9febcd9559f4ce27b6fe14ffd`）。
 
 ## 构建
 
@@ -179,6 +186,7 @@ qingzhuang/                    # 单仓库根目录
 本项目采用 MIT 许可证，详见 [`LICENSE`](LICENSE)。Fork、修改、再分发时保留原版权与许可声明即可。
 
 ## 版本
+- v0.2.4：清单新增 `fileName` 字段（指定下载保存的文件名，修复校验自身文件名的安装器）；果核看图改为官方安装向导安装（其安装器不支持静默安装，`/S` 空跑退出 0）；交互安装提示更准确；`qz.py` 支持 `--file-name`。
 - v0.2.3：任意安装目录修复（NSIS `/D=`、Inno `/DIR=`、MSI `INSTALLDIR=` 原样传参 + 目录预校验）；安装失败显示错误代码（退出码 / 十六进制 / worker 原因 / UAC 1223），失败提示常驻、卡片红色标记、详情弹窗可复制可重试；火绒个人版改为交互向导安装；失败保留安装包缓存。
 - v0.2.2：绿色版卸载防误删（只删实际 exe）；下载支持可选 `sha256` 校验 + 缓存按版本隔离 + 失败清理坏包 + 设置页「清理下载缓存」；空清单同步与 `main`/`master` 默认分支兼容；修正小白文档设置入口；补 MIT LICENSE；统一版本号来源；新增 Rust 与 Python 自动测试。
 - v0.2.1：客户端与清单合并为单仓库 `qingzhuang`；客户端默认清单地址改为本仓库；`qz.py build` 与 Actions 自动同步 `qingzhuang/assets/manifest.json`；`SKILL.md` 补充“拿一个仓库搭自己的软件商店”的完整步骤。

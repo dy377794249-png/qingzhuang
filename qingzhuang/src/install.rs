@@ -1,4 +1,4 @@
-use crate::model::{file_name_from_url, Item, Paths};
+use crate::model::{Item, Paths};
 use crate::net;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -386,7 +386,7 @@ fn install_one(
         None => paths.app_dir(it).to_string_lossy().to_string(),
     };
     let dir = PathBuf::from(crate::model::validate_install_dir(&raw_dir)?);
-    let file_name = file_name_from_url(&it.url, &it.id);
+    let file_name = crate::model::download_file_name(it);
     let dest = paths.cache_file_for(it, &file_name);
 
     let mut cached = dest.metadata().map(|m| m.len() > 1024).unwrap_or(false);
@@ -1077,6 +1077,21 @@ mod tests {
         it.dir_args = vec!["/DIR={dir}".into(), "-done".into()];
         let job = build_install_job(&it, Path::new(r"C:\x.exe"), Path::new(r"D:\My App"));
         assert_eq!(job.raw_args, "-silent /DIR=D:\\My App -done");
+    }
+
+    #[test]
+    fn install_job_custom_without_dir_args_passes_silent_flags_only() {
+        let mut it = Item::default_sample();
+        it.id = "guoheview".into();
+        it.installer = "custom".into();
+        it.silent_args = vec!["/S".into()];
+        let job = build_install_job(
+            &it,
+            Path::new(r"D:\Program Files\Cache\guoheview\GuoHeView_v3.6.0.141-安装包.exe"),
+            Path::new(r"D:\Program Files\果核看图"),
+        );
+        assert_eq!(job.raw_args, "/S");
+        assert_eq!(job.ensure_dir, r"D:\Program Files\果核看图");
     }
 
     #[test]

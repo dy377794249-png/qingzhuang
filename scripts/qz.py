@@ -43,7 +43,7 @@ NAME_MAX = 40
 UA = "QingZhuang-Manifest-Checker/2.0 (+https://github.com/dy377794249-png/qingzhuang)"
 
 FILE_KEYS = ["id", "name", "vendor", "category", "version", "size", "installer",
-             "silentArgs", "dirArgs", "detect", "url", "sha256", "mirrors", "homepage", "status", "note"]
+             "silentArgs", "dirArgs", "detect", "url", "sha256", "fileName", "mirrors", "homepage", "status", "note"]
 ITEM_KEYS = FILE_KEYS
 
 
@@ -136,6 +136,12 @@ def validate_app(data, expect_id=None):
     sha = need_str("sha256", required=False).strip()
     if sha and not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
         errs.append("sha256 必须是 64 位十六进制（可留空；可用: python scripts/qz.py hash <url> 获取）")
+    fname = need_str("fileName", required=False).strip()
+    if fname:
+        if any(ch in fname for ch in '\\/:*?"<>|'):
+            errs.append('fileName 只能写文件名本身，不能带路径或 \\ / : * ? " < > | 字符')
+        elif not fname.lower().endswith((".exe", ".msi", ".zip", ".msix", ".appx")):
+            errs.append("fileName 需要带常见安装包扩展名（.exe / .msi / .zip / .msix / .appx）")
     mirrors = data.get("mirrors")
     if mirrors is not None:
         if not isinstance(mirrors, list) or any(not isinstance(x, str) for x in mirrors):
@@ -169,6 +175,7 @@ def canonical_item(data):
         "detect": {"keyName": det.get("keyName") or "", "displayName": det.get("displayName") or ""},
         "url": data["url"],
         "sha256": (data.get("sha256") or "").strip().lower(),
+        "fileName": (data.get("fileName") or "").strip(),
         "mirrors": list(data.get("mirrors") or []),
         "homepage": data.get("homepage") or "",
         "status": data["status"],
@@ -427,7 +434,8 @@ def cmd_check(repo, args):
 def set_from_args(data, args, creating=False):
     """把命令行里给了值的选项写进条目的 dict"""
     simple = [("vendor", "vendor"), ("category", "category"), ("version", "version"), ("installer", "installer"),
-              ("url", "url"), ("sha256", "sha256"), ("homepage", "homepage"), ("status", "status"), ("note", "note")]
+              ("url", "url"), ("sha256", "sha256"), ("file_name", "fileName"), ("homepage", "homepage"),
+              ("status", "status"), ("note", "note")]
     for attr, key in simple:
         v = getattr(args, attr, None)
         if v is not None:
@@ -472,6 +480,8 @@ def file_form(item):
     out["url"] = item["url"]
     if item.get("sha256"):
         out["sha256"] = item["sha256"]
+    if item.get("fileName"):
+        out["fileName"] = item["fileName"].strip()
     if item.get("mirrors"):
         out["mirrors"] = list(item["mirrors"])
     out["homepage"] = item.get("homepage") or ""
@@ -493,6 +503,7 @@ def add_common_args(p):
     p.add_argument("--display-name", help="注册表显示名关键字")
     p.add_argument("--mirror", dest="mirrors", action="append", help="备用下载地址，可重复写多次")
     p.add_argument("--url", help="官方下载直链（https:// 开头）")
+    p.add_argument("--file-name", help="下载保存时使用的文件名（有些安装器会校验自身文件名，如 GuoHeView_v3.6.0.141-安装包.exe）")
     p.add_argument("--sha256", help="可选的安装包 SHA-256（64 位十六进制，可用 qz.py hash <url> 获取）")
     p.add_argument("--homepage", help="软件主页 / 下载页")
     p.add_argument("--status", help="状态：" + " / ".join(STATUSES) + "（默认 verified）")
@@ -519,6 +530,7 @@ def cmd_add(repo, args):
         "detect": {"keyName": "", "displayName": args.name},
         "url": "",
         "sha256": "",
+        "fileName": "",
         "mirrors": [],
         "homepage": "",
         "status": "verified",
