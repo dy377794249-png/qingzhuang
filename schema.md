@@ -83,6 +83,7 @@ python scripts/qz.py list
 | `detect.keyName` | 否 | 字符串 | 注册表卸载项**键名**，精确匹配（含 `{GUID}` 的也可以写全） |
 | `detect.displayName` | 否 | 字符串 | 注册表卸载项**显示名**关键字，包含匹配 |
 | `url` | 是 | 字符串 | 官方原版安装包直链，`https://` 开头 |
+| `sha256` | 否 | 字符串 | 可选的安装包 SHA-256（64 位十六进制）；填写后客户端下载完自动校验，可用 `python scripts/qz.py hash <url>` 获取；留空或删掉表示不校验 |
 | `mirrors` | 否 | 字符串数组 | 备用下载地址，主地址失败时客户端依次重试 |
 | `homepage` | 否 | 字符串 | 软件主页 / 下载页 |
 | `status` | 是 | 字符串 | `verified`（上架显示）/ `draft`（草稿）/ `broken`（失效暂不显示）/ `archived`（已下架） |
@@ -101,7 +102,7 @@ python scripts/qz.py list
 | `msi` | 微软 MSI 包 | `["/qn","/norestart"]`（客户端会自动补 `/i <文件>`） | `INSTALLDIR="<目录>"` | 多数生效 |
 | `chromium` | 猫眼浏览器、ego lite 这类 Chromium 内核浏览器 | `["--system-level","--do-not-launch-chrome"]` | 不传 | 不生效（装它自己的位置） |
 | `custom` | 静默参数比较特殊的官方安装器 | 按官方文档填，如 `["-S"]`、`["--command=quiet_install"]`、`["-silent","-auto_install"]` | 不传；除非写了 `dirArgs` | 除非写了 `dirArgs` |
-| `portable` | 绿色单文件 exe | 不需要 | 不需要：客户端直接把 exe 放进目标文件夹并建桌面快捷方式 | 生效 |
+| `portable` | 绿色单文件 exe | 不需要 | 不需要：客户端直接把 exe 放进目标文件夹并建桌面快捷方式 | 生效（卸载只删这个 exe，不删文件夹里的其他文件） |
 
 **自定义目录参数 `dirArgs`**（只在 `custom`/`chromium` 确实支持指定目录时才写）：
 
@@ -195,12 +196,13 @@ Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,
 
 - `build` 时如果条目内容没变，会保留原来的 `updated` 日期，避免无意义提交。
 - `build --check` 只校验不写入；`apps/` 改了却忘记重新 `build` 时会报错并列出差异。
-- 客户端兼容性：客户端只认 `schema`、`updated`、`items`，`items` 里的 `dirArgs` 是 v0.2.0 新增（旧版客户端会忽略）。
+- 客户端兼容性：客户端只认 `schema`、`updated`、`items`；`dirArgs` 是 v0.2.0 新增、`sha256` 是 v0.2.2 新增的可选字段，旧版客户端会忽略不认识的字段。空清单（`items: []`）也是合法清单，客户端会同步为空。
 
 ## 10. 提交前检查清单
 
 - [ ] 文件名 = `<id>.json`，`id` 与文件名一致
 - [ ] `category` 是 8 个固定分类之一
 - [ ] `url` 是官方原版直链，`check --online` 通过
+- [ ] 如填写了 `sha256`，确认地址更新后同步更新（可用 `python scripts/qz.py hash <url>` 获取）
 - [ ] `installer` / `silentArgs` 正确，`dirArgs` 只在需要时写且含 `{dir}`
 - [ ] 运行 `python scripts/qz.py build` 并一起提交 `manifest.json`

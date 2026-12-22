@@ -13,6 +13,7 @@
     "displayName": "示例软件"
   },
   "url": "https://example.com/ExampleSetup.exe",
+  "sha256": "",
   "mirrors": [],
   "homepage": "https://example.com/",
   "status": "draft",

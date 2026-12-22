@@ -37,7 +37,9 @@ pub struct CompItem {
 }
 
 pub fn parse(text: &str) -> Vec<CompItem> {
-    serde_json::from_str::<CompFile>(text).map(|f| f.items).unwrap_or_default()
+    serde_json::from_str::<CompFile>(text)
+        .map(|f| f.items)
+        .unwrap_or_default()
 }
 
 /// 后台拉一次本机已安装的 Appx 包族名
@@ -47,7 +49,10 @@ pub fn spawn_scan(tx: Sender<Ev>) {
         let fams = match install::powershell(script) {
             Ok(out) => serde_json::from_str::<serde_json::Value>(out.trim())
                 .map(|v| match v {
-                    serde_json::Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+                    serde_json::Value::Array(a) => a
+                        .iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect(),
                     serde_json::Value::String(s) => vec![s],
                     _ => Vec::new(),
                 })
@@ -71,7 +76,11 @@ pub fn spawn_restore(paths: Paths, it: CompItem, tx: Sender<Ev>) {
             Ok(m) => (true, m),
             Err(e) => (false, e),
         };
-        let _ = tx.send(Ev::CompDone { id: it.id.clone(), ok, message });
+        let _ = tx.send(Ev::CompDone {
+            id: it.id.clone(),
+            ok,
+            message,
+        });
     });
 }
 
@@ -92,10 +101,7 @@ fn restore_appx(paths: &Paths, it: &CompItem) -> Result<String, String> {
     }
 
     // 提权再试：Inbox 包重新注册通常要管理员
-    let (pkg_name, pub_id) = match fam.split_once('_') {
-        Some(x) => x,
-        None => ("", ""),
-    };
+    let (pkg_name, pub_id) = fam.split_once('_').unwrap_or_default();
     let elevated_script = format!(
         "$ErrorActionPreference='Stop'; try {{ Add-AppxPackage -RegisterByFamilyName -MainPackage '{fam_q}' -ErrorAction Stop; exit 0 }} catch {{ }}; \
          $d = Get-ChildItem 'C:\\Program Files\\WindowsApps' -Directory -Filter '{pkg_name}_*__{pub_id}' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1; \
@@ -103,7 +109,14 @@ fn restore_appx(paths: &Paths, it: &CompItem) -> Result<String, String> {
     );
     let job = Job {
         program: "powershell.exe".into(),
-        args: vec!["-NoProfile".into(), "-NonInteractive".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-Command".into(), elevated_script],
+        args: vec![
+            "-NoProfile".into(),
+            "-NonInteractive".into(),
+            "-ExecutionPolicy".into(),
+            "Bypass".into(),
+            "-Command".into(),
+            elevated_script,
+        ],
     };
     if let Ok(Some(0)) = install::run_elevated_job(paths, &format!("appx-{}", it.id), &job) {
         return Ok("已恢复".into());
@@ -122,9 +135,14 @@ fn restore_appx(paths: &Paths, it: &CompItem) -> Result<String, String> {
         Ok((code, _, err)) => {
             let hint = err.trim();
             if hint.is_empty() {
-                Err(format!("恢复失败（退出码 {code}），可在 Microsoft Store 手动安装"))
+                Err(format!(
+                    "恢复失败（退出码 {code}），可在 Microsoft Store 手动安装"
+                ))
             } else {
-                Err(format!("恢复失败：{}", hint.chars().take(120).collect::<String>()))
+                Err(format!(
+                    "恢复失败：{}",
+                    hint.chars().take(120).collect::<String>()
+                ))
             }
         }
         Err(e) => Err(e),
@@ -152,7 +170,10 @@ fn enable_feature(paths: &Paths, it: &CompItem) -> Result<String, String> {
 }
 
 fn run_tool(paths: &Paths, it: &CompItem) -> Result<String, String> {
-    let job = Job { program: it.program.clone(), args: it.args.clone() };
+    let job = Job {
+        program: it.program.clone(),
+        args: it.args.clone(),
+    };
     let code = install::run_elevated_job(paths, &format!("tool-{}", it.id), &job)?;
     match code {
         Some(0) => Ok("执行完成".into()),

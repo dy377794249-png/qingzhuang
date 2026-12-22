@@ -11,6 +11,7 @@ on:
       - "templates/**"
       - "scripts/**"
       - "schema/**"
+      - "qingzhuang/**"
       - ".github/workflows/check.yml"
 
 permissions:
@@ -20,11 +21,14 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
+
+      - name: Python 清单工具单元测试
+        run: python scripts/test_qz.py
 
       - name: 校验规则并重建 manifest.json
         run: python scripts/qz.py build
@@ -58,8 +62,32 @@ jobs:
 
       - name: 上传检查报告
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: link-report
           path: report.md
           if-no-files-found: ignore
+
+  rust:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: qingzhuang
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust 格式检查
+        run: cargo fmt --check
+
+      - name: Rust 单元测试
+        run: cargo test
+
+      - name: Rust Clippy 静态检查
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Rust Release 构建
+        run: cargo build --release

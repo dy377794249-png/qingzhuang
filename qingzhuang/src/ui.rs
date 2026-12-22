@@ -1,10 +1,16 @@
 use crate::comps::{self, CompItem};
 use crate::detect;
 use crate::install::{self, Ev, Phase};
-use crate::model::{normalize_windows_path, Config, InstalledInfo, Item, Manifest, Paths, APP_NAME, APP_TITLE, BUILTIN_COMPONENTS, BUILTIN_MANIFEST, DEFAULT_INSTALL_DIR, VERSION};
+use crate::model::{
+    normalize_windows_path, Config, InstalledInfo, Item, Manifest, Paths, APP_NAME, APP_TITLE,
+    BUILTIN_COMPONENTS, BUILTIN_MANIFEST, DEFAULT_INSTALL_DIR, VERSION,
+};
 use crate::net;
 use eframe::egui;
-use egui::{Align2, Color32, FontFamily, FontId, Rect, Response, RichText, Rounding, Sense, Stroke, Ui, Vec2};
+use egui::{
+    Align2, Color32, FontFamily, FontId, Rect, Response, RichText, Rounding, Sense, Stroke, Ui,
+    Vec2,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -63,7 +69,9 @@ fn icon_color(id: &str) -> Color32 {
         Color32::from_rgb(0x5B, 0x62, 0x76),
         Color32::from_rgb(0x0F, 0x8A, 0x7E),
     ];
-    let sum: u32 = id.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    let sum: u32 = id
+        .bytes()
+        .fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
     PALETTE[(sum as usize) % PALETTE.len()]
 }
 
@@ -83,14 +91,18 @@ fn make_icon() -> egui::IconData {
             let r = 13.0;
             let dx = (fx - 32.0).abs() - (half - r);
             let dy = (fy - 32.0).abs() - (half - r);
-            let inside = if dx > 0.0 && dy > 0.0 { dx * dx + dy * dy <= r * r } else { dx <= 0.0 && dy <= 0.0 || (dx.max(0.0).powi(2) + dy.max(0.0).powi(2) <= r * r) };
+            let inside = if dx > 0.0 && dy > 0.0 {
+                dx * dx + dy * dy <= r * r
+            } else {
+                dx <= 0.0 && dy <= 0.0 || (dx.max(0.0).powi(2) + dy.max(0.0).powi(2) <= r * r)
+            };
             if !inside {
                 continue;
             }
             let mut c = accent;
             // 白色下载箭头：竖条 + 箭头
-            let shaft = fx >= 28.0 && fx < 36.0 && fy >= 14.0 && fy < 36.0;
-            let head = fy >= 34.0 && fy < 49.0 && (fx - 32.0).abs() <= (49.0 - fy) * 0.68;
+            let shaft = (28.0..36.0).contains(&fx) && (14.0..36.0).contains(&fy);
+            let head = (34.0..49.0).contains(&fy) && (fx - 32.0).abs() <= (49.0 - fy) * 0.68;
             if shaft || head {
                 c = [255, 255, 255];
             }
@@ -101,7 +113,11 @@ fn make_icon() -> egui::IconData {
             rgba[i + 3] = 255;
         }
     }
-    egui::IconData { rgba, width: n, height: n }
+    egui::IconData {
+        rgba,
+        width: n,
+        height: n,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -153,7 +169,13 @@ pub fn run() {
         "qingzhuang",
         options,
         Box::new(move |cc| {
-            Ok(Box::new(App::new(cc, start_tab, start_settings, shot.clone(), shot_prompt.clone())))
+            Ok(Box::new(App::new(
+                cc,
+                start_tab,
+                start_settings,
+                shot.clone(),
+                shot_prompt.clone(),
+            )))
         }),
     );
 }
@@ -261,7 +283,13 @@ pub struct App {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, start_tab: Tab, start_settings: bool, shot: Option<String>, shot_prompt: Option<String>) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        start_tab: Tab,
+        start_settings: bool,
+        shot: Option<String>,
+        shot_prompt: Option<String>,
+    ) -> Self {
         setup_fonts(&cc.egui_ctx);
         let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals = egui::Visuals::light();
@@ -279,10 +307,17 @@ impl App {
         let dir_status = if applied {
             String::new()
         } else {
-            format!("设置的位置建不出来（盘符不存在或没权限），已临时改用 {}", paths.data_root.display())
+            format!(
+                "设置的位置建不出来（盘符不存在或没权限），已临时改用 {}",
+                paths.data_root.display()
+            )
         };
 
-        let builtin: Manifest = serde_json::from_str(BUILTIN_MANIFEST).unwrap_or(Manifest { schema: 1, updated: String::new(), items: Vec::new() });
+        let builtin: Manifest = serde_json::from_str(BUILTIN_MANIFEST).unwrap_or(Manifest {
+            schema: 1,
+            updated: String::new(),
+            items: Vec::new(),
+        });
         let builtin_items = builtin.items.clone();
 
         let (tx, rx) = channel::<Ev>();
@@ -317,7 +352,11 @@ impl App {
             comp_busy: HashSet::new(),
             comp_cat: "全部".into(),
             comp_scanning: false,
-            shot: shot.map(|path| Shot { path, born: Instant::now(), requested: false }),
+            shot: shot.map(|path| Shot {
+                path,
+                born: Instant::now(),
+                requested: false,
+            }),
             pending_rescan: None,
         };
         if let Some(id) = shot_prompt {
@@ -346,7 +385,9 @@ impl App {
 
     fn rescan(&mut self) {
         self.apps = detect::scan_installed();
-        self.installed = detect::resolve_installed(&self.apps, &self.paths, &self.items).into_iter().collect();
+        self.installed = detect::resolve_installed(&self.apps, &self.paths, &self.items)
+            .into_iter()
+            .collect();
     }
 
     fn start_comp_scan(&mut self) {
@@ -367,17 +408,23 @@ impl App {
             // 候选地址各开一个线程并发拉：
             //   - 新鲜源（api.github.com / raw.githubusercontent.com / gh-proxy 回源）谁先成功立刻用；
             //   - jsDelivr 这类 CDN 可能缓存旧清单，先到先存着当兜底，再等最多 1.8 秒看新鲜源有没有回来。
-            let (done_tx, done_rx) = channel::<(usize, Result<String, String>)>();
+            let (done_tx, done_rx) = channel::<(bool, Result<String, String>)>();
             let n = cands.len();
-            for (idx, u) in cands.into_iter().enumerate() {
+            for cand in cands {
                 let t = done_tx.clone();
                 std::thread::spawn(move || {
-                    let r = net::get_text(&u);
-                    let _ = t.send((idx, r));
+                    // 只有能解析成 schema 2 清单的返回才算成功，避免代理/CDN 的 200 错误页抢先生效
+                    let r = match net::get_text(&cand.url) {
+                        Ok(text) => match crate::model::parse_remote_manifest(&text) {
+                            Ok(_) => Ok(text),
+                            Err(e) => Err(format!("返回内容不是有效清单: {e}")),
+                        },
+                        Err(e) => Err(e),
+                    };
+                    let _ = t.send((cand.cached, r));
                 });
             }
             drop(done_tx);
-            let is_cached_cdn = |idx: usize| idx == 2 || idx == 3 || idx == 4;
             let mut mirror: Option<String> = None;
             let mut deadline: Option<Instant> = None;
             let mut last = String::from("没有可用的候选地址");
@@ -391,10 +438,10 @@ impl App {
                     break;
                 }
                 match done_rx.recv_timeout(wait) {
-                    Ok((idx, r)) => {
+                    Ok((cached, r)) => {
                         got += 1;
                         match r {
-                            Ok(t) if !is_cached_cdn(idx) => {
+                            Ok(t) if !cached => {
                                 let _ = tx.send(Ev::RemoteManifest(Ok(t)));
                                 return;
                             }
@@ -422,13 +469,21 @@ impl App {
     }
 
     fn apply_remote(&mut self, text: &str) {
-        match serde_json::from_str::<Manifest>(text) {
-            Ok(remote) if !remote.items.is_empty() => {
-                // 远端仓库是唯一来源：仓库里删掉/下架的应用会同步消失，新增的会出现，地址与版本完全跟随仓库
+        match crate::model::parse_remote_manifest(text) {
+            Ok(remote) => {
+                // 远端仓库是唯一来源：仓库里删掉/下架的应用会同步消失（包括全部下架变成空清单），
+                // 新增的会出现，地址与版本完全跟随仓库
                 let total = remote.items.len();
                 let n = remote.items.iter().filter(|i| i.is_verified()).count();
                 let dropped = total - n;
-                self.manifest_origin = format!("远端清单 · {}", if remote.updated.is_empty() { "已同步" } else { &remote.updated });
+                self.manifest_origin = format!(
+                    "远端清单 · {}",
+                    if remote.updated.is_empty() {
+                        "已同步"
+                    } else {
+                        &remote.updated
+                    }
+                );
                 self.set_items(remote.items);
                 self.remote_status = if dropped > 0 {
                     format!("远端清单已生效（{n} 条可用，{dropped} 条未通过校验已忽略）")
@@ -437,8 +492,11 @@ impl App {
                 };
                 self.toast("软件清单已与仓库同步", true);
             }
-            _ => {
-                self.remote_status = "远端返回的清单格式不对，继续使用当前清单".into();
+            Err(e) => {
+                self.remote_status = format!(
+                    "远端返回的清单格式不对（{}），继续使用当前清单",
+                    short_err(&e)
+                );
                 self.toast("远端清单解析失败，沿用当前清单", false);
             }
         }
@@ -446,7 +504,11 @@ impl App {
     }
 
     fn toast(&mut self, text: impl Into<String>, ok: bool) {
-        self.toast = Some(Toast { text: text.into(), ok, born: Instant::now() });
+        self.toast = Some(Toast {
+            text: text.into(),
+            ok,
+            born: Instant::now(),
+        });
     }
 
     // ---- 安装 / 卸载 -------------------------------------------------------
@@ -458,7 +520,12 @@ impl App {
         for it in &items {
             self.tasks.insert(
                 it.id.clone(),
-                TaskUi { phase: Phase::Downloading, got: 0, total: it.size.map(|m| (m * 1048576.0) as u64), note: "准备中".into() },
+                TaskUi {
+                    phase: Phase::Downloading,
+                    got: 0,
+                    total: it.size.map(|m| (m * 1048576.0) as u64),
+                    note: "准备中".into(),
+                },
             );
         }
         let ids: HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
@@ -467,14 +534,25 @@ impl App {
     }
 
     fn start_uninstall(&mut self, it: &Item) {
-        let Some(info) = self.installed.get(&it.id).cloned() else { return };
+        let Some(info) = self.installed.get(&it.id).cloned() else {
+            return;
+        };
         self.tasks.insert(
             it.id.clone(),
-            TaskUi { phase: Phase::WaitingElevation, got: 0, total: None, note: "正在卸载…".into() },
+            TaskUi {
+                phase: Phase::WaitingElevation,
+                got: 0,
+                total: None,
+                note: "正在卸载…".into(),
+            },
         );
         install::uninstall_queue(
             self.paths.clone(),
-            (it.id.clone(), it.clone(), Some(info.uninstall).filter(|s| !s.is_empty())),
+            (
+                it.id.clone(),
+                it.clone(),
+                Some(info.uninstall).filter(|s| !s.is_empty()),
+            ),
             self.tx.clone(),
         );
     }
@@ -485,14 +563,16 @@ impl App {
     }
 
     fn drain_events(&mut self, ctx: &egui::Context) {
-        loop {
-            let ev = match self.rx.try_recv() {
-                Ok(e) => e,
-                Err(_) => break,
-            };
+        while let Ok(ev) = self.rx.try_recv() {
             match ev {
                 Ev::Started(_) => {}
-                Ev::Progress { id, phase, got, total, note } => {
+                Ev::Progress {
+                    id,
+                    phase,
+                    got,
+                    total,
+                    note,
+                } => {
                     if let Some(t) = self.tasks.get_mut(&id) {
                         t.phase = phase;
                         t.got = got;
@@ -503,7 +583,12 @@ impl App {
                     }
                 }
                 Ev::Done { id, ok, message } => {
-                    let name = self.items.iter().find(|i| i.id == id).map(|i| i.name.clone()).unwrap_or_else(|| id.clone());
+                    let name = self
+                        .items
+                        .iter()
+                        .find(|i| i.id == id)
+                        .map(|i| i.name.clone())
+                        .unwrap_or_else(|| id.clone());
                     self.tasks.remove(&id);
                     self.rescan();
                     // 有些安装器拉起子进程后立刻返回，稍后再扫一次注册表
@@ -533,13 +618,22 @@ impl App {
                 }
                 Ev::CompDone { id, ok, message } => {
                     self.comp_busy.remove(&id);
-                    let name = self.comp_items.iter().find(|c| c.id == id).map(|c| c.name.clone()).unwrap_or_else(|| id.clone());
+                    let name = self
+                        .comp_items
+                        .iter()
+                        .find(|c| c.id == id)
+                        .map(|c| c.name.clone())
+                        .unwrap_or_else(|| id.clone());
                     self.toast(format!("{name}：{message}"), ok);
                     self.start_comp_scan();
                 }
             }
         }
-        if !self.tasks.is_empty() || self.remote_loading || self.comp_scanning || !self.comp_busy.is_empty() {
+        if !self.tasks.is_empty()
+            || self.remote_loading
+            || self.comp_scanning
+            || !self.comp_busy.is_empty()
+        {
             ctx.request_repaint_after(Duration::from_millis(90));
         }
     }
@@ -622,19 +716,32 @@ fn setup_fonts(ctx: &egui::Context) {
         r"C:\Windows\Fonts\Dengb.ttf",
         r"C:\Windows\Fonts\simhei.ttf",
     ];
-    if let Some(bytes) = regular_candidates.iter().find_map(|p| std::fs::read(p).ok()) {
+    if let Some(bytes) = regular_candidates
+        .iter()
+        .find_map(|p| std::fs::read(p).ok())
+    {
         let mut data = egui::FontData::from_owned(bytes);
         data.index = 0; // TTC 取第 0 个字面（微软雅黑 / 等线）
         fonts.font_data.insert("cjk".into(), data);
-        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "cjk".into());
-        fonts.families.entry(FontFamily::Monospace).or_default().push("cjk".into());
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "cjk".into());
+        fonts
+            .families
+            .entry(FontFamily::Monospace)
+            .or_default()
+            .push("cjk".into());
     }
     if let Some(bytes) = bold_candidates.iter().find_map(|p| std::fs::read(p).ok()) {
         let mut data = egui::FontData::from_owned(bytes);
         data.index = 0;
         fonts.font_data.insert("cjk_bold".into(), data);
         let fam = bold_family();
-        fonts.families.insert(fam.clone(), vec!["cjk_bold".into(), "cjk".into()]);
+        fonts
+            .families
+            .insert(fam.clone(), vec!["cjk_bold".into(), "cjk".into()]);
     } else {
         // 没有独立粗体文件时，粗体族退回常规字体，保证不出现缺字方块
         let fam = bold_family();
@@ -653,7 +760,10 @@ fn setup_fonts(ctx: &egui::Context) {
 // 通用绘制小工具
 // ---------------------------------------------------------------------------
 fn fit_text(painter: &egui::Painter, text: &str, font: FontId, max_w: f32) -> String {
-    let w = painter.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x;
+    let w = painter
+        .layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE)
+        .size()
+        .x;
     if w <= max_w || max_w <= 8.0 {
         return text.to_string();
     }
@@ -661,7 +771,12 @@ fn fit_text(painter: &egui::Painter, text: &str, font: FontId, max_w: f32) -> St
     while s.chars().count() > 1 {
         s.pop();
         let t = format!("{s}…");
-        if painter.layout_no_wrap(t.clone(), font.clone(), Color32::WHITE).size().x <= max_w {
+        if painter
+            .layout_no_wrap(t.clone(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            <= max_w
+        {
             return t;
         }
     }
@@ -683,7 +798,17 @@ fn fmt_bytes(b: u64) -> String {
 }
 
 /// 先画底、再画字的小按钮；返回是否被点击
-fn paint_button(ui: &Ui, rect: Rect, label: &str, fill: Color32, hover: Color32, fg: Color32, font: FontId, id: impl std::hash::Hash) -> Response {
+#[allow(clippy::too_many_arguments)]
+fn paint_button(
+    ui: &Ui,
+    rect: Rect,
+    label: &str,
+    fill: Color32,
+    hover: Color32,
+    fg: Color32,
+    font: FontId,
+    id: impl std::hash::Hash,
+) -> Response {
     let resp = ui.interact(rect, ui.id().with(id), Sense::click());
     let p = ui.painter();
     let fill_now = if resp.hovered() { hover } else { fill };
@@ -693,8 +818,14 @@ fn paint_button(ui: &Ui, rect: Rect, label: &str, fill: Color32, hover: Color32,
 }
 
 fn chip(ui: &mut Ui, label: &str, active: bool) -> Response {
-    let font = if active { bold_font(12.5) } else { regular(12.5) };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
+    let font = if active {
+        bold_font(12.5)
+    } else {
+        regular(12.5)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
     let w = galley.size().x + 26.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::hover());
     let resp = ui.interact(rect, ui.id().with(("chip", label)), Sense::click());
@@ -709,7 +840,19 @@ fn chip(ui: &mut Ui, label: &str, active: bool) -> Response {
     if active {
         p.rect_filled(rect, Rounding::same(15.0), fill);
     } else {
-        p.rect(rect, Rounding::same(15.0), fill, sw(1.0, if resp.hovered() { C_BORDER_HOVER } else { C_BORDER }));
+        p.rect(
+            rect,
+            Rounding::same(15.0),
+            fill,
+            sw(
+                1.0,
+                if resp.hovered() {
+                    C_BORDER_HOVER
+                } else {
+                    C_BORDER
+                },
+            ),
+        );
     }
     p.text(rect.center(), Align2::CENTER_CENTER, label, font, fg);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -755,7 +898,9 @@ impl App {
         }
         let scanned = self.comp_scanned;
         let s = self.shot.as_mut().unwrap();
-        if s.born.elapsed() < Duration::from_millis(1600) || (!scanned && s.born.elapsed() < Duration::from_secs(10)) {
+        if s.born.elapsed() < Duration::from_millis(1600)
+            || (!scanned && s.born.elapsed() < Duration::from_secs(10))
+        {
             ctx.request_repaint_after(Duration::from_millis(150));
             return;
         }
@@ -797,26 +942,50 @@ impl App {
                     p.rect_filled(rect, Rounding::same(11.0), C_ACCENT);
                     // 白色下载箭头
                     let c = rect.center();
-                    p.line_segment([c + Vec2::new(0.0, -9.0), c + Vec2::new(0.0, 3.0)], sw(3.2, Color32::WHITE));
-                    p.line_segment([c + Vec2::new(-6.5, -2.0), c + Vec2::new(0.0, 4.5)], sw(3.2, Color32::WHITE));
-                    p.line_segment([c + Vec2::new(6.5, -2.0), c + Vec2::new(0.0, 4.5)], sw(3.2, Color32::WHITE));
-                    p.line_segment([c + Vec2::new(-8.0, 9.5), c + Vec2::new(8.0, 9.5)], sw(2.6, Color32::WHITE));
+                    p.line_segment(
+                        [c + Vec2::new(0.0, -9.0), c + Vec2::new(0.0, 3.0)],
+                        sw(3.2, Color32::WHITE),
+                    );
+                    p.line_segment(
+                        [c + Vec2::new(-6.5, -2.0), c + Vec2::new(0.0, 4.5)],
+                        sw(3.2, Color32::WHITE),
+                    );
+                    p.line_segment(
+                        [c + Vec2::new(6.5, -2.0), c + Vec2::new(0.0, 4.5)],
+                        sw(3.2, Color32::WHITE),
+                    );
+                    p.line_segment(
+                        [c + Vec2::new(-8.0, 9.5), c + Vec2::new(8.0, 9.5)],
+                        sw(2.6, Color32::WHITE),
+                    );
                     ui.add_space(6.0);
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
-                        ui.label(RichText::new(APP_NAME).font(bold_font(21.0)).color(Color32::WHITE));
-                        ui.label(RichText::new("装 机 管 家").font(regular(10.0)).color(C_SIDEBAR_SUB));
+                        ui.label(
+                            RichText::new(APP_NAME)
+                                .font(bold_font(21.0))
+                                .color(Color32::WHITE),
+                        );
+                        ui.label(
+                            RichText::new("装 机 管 家")
+                                .font(regular(10.0))
+                                .color(C_SIDEBAR_SUB),
+                        );
                     });
                 });
                 ui.add_space(26.0);
 
                 // 导航
-                let navs = [(Tab::Apps, "软件中心", "在线下载 · 静默安装", "软"), (Tab::Comps, "精简组件", "官方组件 · 一键恢复", "简")];
+                let navs = [
+                    (Tab::Apps, "软件中心", "在线下载 · 静默安装", "软"),
+                    (Tab::Comps, "精简组件", "官方组件 · 一键恢复", "简"),
+                ];
                 for (tab, title, sub, glyph) in navs {
                     let active = self.tab == tab;
                     ui.horizontal(|ui| {
                         ui.add_space(14.0);
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(188.0, 54.0), Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(188.0, 54.0), Sense::hover());
                         let resp = ui.interact(rect, ui.id().with(("nav", title)), Sense::click());
                         let p = ui.painter();
                         if active {
@@ -824,12 +993,49 @@ impl App {
                         } else if resp.hovered() {
                             p.rect_filled(rect, Rounding::same(12.0), C_SIDEBAR_HOVER);
                         }
-                        let icon_rect = Rect::from_min_size(rect.min + Vec2::new(10.0, 11.0), Vec2::new(30.0, 30.0));
-                        let icon_bg = if active { Color32::from_rgba_unmultiplied(255, 255, 255, 42) } else { C_SIDEBAR_HOVER };
+                        let icon_rect = Rect::from_min_size(
+                            rect.min + Vec2::new(10.0, 11.0),
+                            Vec2::new(30.0, 30.0),
+                        );
+                        let icon_bg = if active {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+                        } else {
+                            C_SIDEBAR_HOVER
+                        };
                         p.rect_filled(icon_rect, Rounding::same(9.0), icon_bg);
-                        p.text(icon_rect.center(), Align2::CENTER_CENTER, glyph, bold_font(13.5), if active { Color32::WHITE } else { C_SIDEBAR_TEXT });
-                        p.text(rect.min + Vec2::new(50.0, 11.0), Align2::LEFT_TOP, title, bold_font(14.5), if active { Color32::WHITE } else { Color32::from_rgb(0xDD, 0xE1, 0xEF) });
-                        p.text(rect.min + Vec2::new(50.0, 32.0), Align2::LEFT_TOP, sub, regular(10.5), if active { Color32::from_rgb(0xDC, 0xE2, 0xFF) } else { C_SIDEBAR_SUB });
+                        p.text(
+                            icon_rect.center(),
+                            Align2::CENTER_CENTER,
+                            glyph,
+                            bold_font(13.5),
+                            if active {
+                                Color32::WHITE
+                            } else {
+                                C_SIDEBAR_TEXT
+                            },
+                        );
+                        p.text(
+                            rect.min + Vec2::new(50.0, 11.0),
+                            Align2::LEFT_TOP,
+                            title,
+                            bold_font(14.5),
+                            if active {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(0xDD, 0xE1, 0xEF)
+                            },
+                        );
+                        p.text(
+                            rect.min + Vec2::new(50.0, 32.0),
+                            Align2::LEFT_TOP,
+                            sub,
+                            regular(10.5),
+                            if active {
+                                Color32::from_rgb(0xDC, 0xE2, 0xFF)
+                            } else {
+                                C_SIDEBAR_SUB
+                            },
+                        );
                         if resp.clicked() {
                             self.tab = tab;
                         }
@@ -843,20 +1049,37 @@ impl App {
                     ui.add_space(16.0);
                     ui.horizontal(|ui| {
                         ui.add_space(20.0);
-                        ui.label(RichText::new(format!("v{VERSION} · {APP_NAME}")).size(10.5).color(C_SIDEBAR_SUB));
+                        ui.label(
+                            RichText::new(format!("v{VERSION} · {APP_NAME}"))
+                                .size(10.5)
+                                .color(C_SIDEBAR_SUB),
+                        );
                     });
                     ui.add_space(8.0);
                     // 设置按钮
                     ui.horizontal(|ui| {
                         ui.add_space(14.0);
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(188.0, 40.0), Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(188.0, 40.0), Sense::hover());
                         let resp = ui.interact(rect, ui.id().with("nav-settings"), Sense::click());
                         let p = ui.painter();
                         if resp.hovered() {
                             p.rect_filled(rect, Rounding::same(10.0), C_SIDEBAR_HOVER);
                         }
-                        p.text(rect.min + Vec2::new(14.0, 12.0), Align2::LEFT_TOP, "设置", regular(13.0), C_SIDEBAR_TEXT);
-                        p.text(rect.max - Vec2::new(16.0, 12.5), Align2::RIGHT_TOP, "清单源 · 缓存", regular(10.5), C_SIDEBAR_SUB);
+                        p.text(
+                            rect.min + Vec2::new(14.0, 12.0),
+                            Align2::LEFT_TOP,
+                            "设置",
+                            regular(13.0),
+                            C_SIDEBAR_TEXT,
+                        );
+                        p.text(
+                            rect.max - Vec2::new(16.0, 12.5),
+                            Align2::RIGHT_TOP,
+                            "清单源 · 缓存",
+                            regular(10.5),
+                            C_SIDEBAR_SUB,
+                        );
                         if resp.clicked() {
                             self.url_edit = self.cfg.manifest_url.clone();
                             self.remote_status.clear();
@@ -867,7 +1090,11 @@ impl App {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.add_space(20.0);
-                        ui.label(RichText::new(format!("清单：{}", self.manifest_origin)).size(10.5).color(C_SIDEBAR_SUB));
+                        ui.label(
+                            RichText::new(format!("清单：{}", self.manifest_origin))
+                                .size(10.5)
+                                .color(C_SIDEBAR_SUB),
+                        );
                     });
                     ui.add_space(4.0);
                 });
@@ -886,7 +1113,11 @@ impl App {
 
     fn draw_apps(&mut self, ui: &mut Ui) {
         ui.add_space(24.0);
-        let installed_count = self.items.iter().filter(|i| self.installed.contains_key(&i.id)).count();
+        let installed_count = self
+            .items
+            .iter()
+            .filter(|i| self.installed.contains_key(&i.id))
+            .count();
         let total = self.items.len();
 
         // 标题块
@@ -906,16 +1137,26 @@ impl App {
             Vec2::new(250.0, 38.0),
         );
         let hovered = ui.rect_contains_pointer(s_rect);
-        ui.painter().rect(s_rect, Rounding::same(10.0), C_CARD, sw(1.0, if hovered { C_BORDER_HOVER } else { C_BORDER }));
+        ui.painter().rect(
+            s_rect,
+            Rounding::same(10.0),
+            C_CARD,
+            sw(1.0, if hovered { C_BORDER_HOVER } else { C_BORDER }),
+        );
         let inner = s_rect.shrink2(Vec2::new(13.0, 8.0));
         ui.scope_builder(
-            egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)),
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::hover());
                 let c = r.center() + Vec2::new(-1.5, -1.5);
                 let p = ui.painter();
                 p.circle_stroke(c, 4.0, sw(1.5, C_FAINT));
-                p.line_segment([c + Vec2::new(2.8, 2.8), c + Vec2::new(5.6, 5.6)], sw(1.6, C_FAINT));
+                p.line_segment(
+                    [c + Vec2::new(2.8, 2.8), c + Vec2::new(5.6, 5.6)],
+                    sw(1.6, C_FAINT),
+                );
                 ui.add_space(4.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
@@ -955,9 +1196,17 @@ impl App {
                 if list.is_empty() {
                     ui.add_space(70.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("没有符合条件的软件").font(bold_font(16.0)).color(C_MUTED));
+                        ui.label(
+                            RichText::new("没有符合条件的软件")
+                                .font(bold_font(16.0))
+                                .color(C_MUTED),
+                        );
                         ui.add_space(4.0);
-                        ui.label(RichText::new("换个关键词，或切回「全部」分类看看").size(12.0).color(C_FAINT));
+                        ui.label(
+                            RichText::new("换个关键词，或切回「全部」分类看看")
+                                .size(12.0)
+                                .color(C_FAINT),
+                        );
                     });
                     ui.add_space(40.0);
                     return;
@@ -966,7 +1215,8 @@ impl App {
                 let gap = 16.0f32;
                 let min_w = 268.0f32;
                 let cols = (((avail + gap) / (min_w + gap)).floor() as usize).clamp(1, 6);
-                let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(240.0, 420.0);
+                let card_w =
+                    ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(240.0, 420.0);
                 let card_h = 132.0f32;
 
                 ui.add_space(2.0);
@@ -993,7 +1243,10 @@ impl App {
         let (rect, card_resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
         let selected = self.selected.contains(&it.id);
         let hovered = card_resp.hovered();
-        let task = self.tasks.get(&it.id).map(|t| (t.phase, t.got, t.total, t.note.clone()));
+        let task = self
+            .tasks
+            .get(&it.id)
+            .map(|t| (t.phase, t.got, t.total, t.note.clone()));
         let installed = self.installed.get(&it.id).cloned();
 
         let p = ui.painter_at(rect);
@@ -1007,19 +1260,42 @@ impl App {
         p.rect(rect, Rounding::same(14.0), C_CARD, stroke);
 
         // 图标块
-        let icon_rect = Rect::from_min_size(rect.min + Vec2::new(16.0, 16.0), Vec2::new(46.0, 46.0));
+        let icon_rect =
+            Rect::from_min_size(rect.min + Vec2::new(16.0, 16.0), Vec2::new(46.0, 46.0));
         p.rect_filled(icon_rect, Rounding::same(12.0), icon_color(&it.id));
         let glyph: String = it.name.chars().next().unwrap_or('?').to_string();
-        p.text(icon_rect.center(), Align2::CENTER_CENTER, glyph, bold_font(20.0), Color32::WHITE);
+        p.text(
+            icon_rect.center(),
+            Align2::CENTER_CENTER,
+            glyph,
+            bold_font(20.0),
+            Color32::WHITE,
+        );
 
         // 名称 / 厂商版本
         let text_x = rect.min.x + 74.0;
         let max_text_w = rect.right() - text_x - 18.0;
         let name = fit_text(&p, &it.name, bold_font(15.0), max_text_w);
-        p.text(egui::pos2(text_x, rect.min.y + 17.0), Align2::LEFT_TOP, name, bold_font(15.0), C_TEXT);
-        let sub = if it.vendor.is_empty() { format!("v{}", it.version) } else { format!("{} · v{}", it.vendor, it.version) };
+        p.text(
+            egui::pos2(text_x, rect.min.y + 17.0),
+            Align2::LEFT_TOP,
+            name,
+            bold_font(15.0),
+            C_TEXT,
+        );
+        let sub = if it.vendor.is_empty() {
+            format!("v{}", it.version)
+        } else {
+            format!("{} · v{}", it.vendor, it.version)
+        };
         let sub = fit_text(&p, &sub, regular(11.5), max_text_w);
-        p.text(egui::pos2(text_x, rect.min.y + 41.0), Align2::LEFT_TOP, sub, regular(11.5), C_MUTED);
+        p.text(
+            egui::pos2(text_x, rect.min.y + 41.0),
+            Align2::LEFT_TOP,
+            sub,
+            regular(11.5),
+            C_MUTED,
+        );
 
         // 左下状态
         let bottom_y = rect.max.y - 22.0;
@@ -1027,8 +1303,15 @@ impl App {
         if let Some((phase, got, total, note)) = &task {
             let (phase, got, total, note) = (*phase, *got, *total, note.as_str());
             // 进度条
-            let bar = Rect::from_min_size(egui::pos2(rect.min.x + 16.0, bottom_y), Vec2::new(rect.width() - 32.0, 6.0));
-            p.rect_filled(bar, Rounding::same(3.0), Color32::from_rgb(0xEC, 0xEE, 0xF6));
+            let bar = Rect::from_min_size(
+                egui::pos2(rect.min.x + 16.0, bottom_y),
+                Vec2::new(rect.width() - 32.0, 6.0),
+            );
+            p.rect_filled(
+                bar,
+                Rounding::same(3.0),
+                Color32::from_rgb(0xEC, 0xEE, 0xF6),
+            );
             let frac = match phase {
                 Phase::Downloading => match total {
                     Some(tot) if tot > 0 => (got as f32 / tot as f32).clamp(0.0, 1.0),
@@ -1045,7 +1328,12 @@ impl App {
                 Phase::Downloading => {
                     if let Some(tot) = total {
                         if tot > 0 {
-                            format!("下载中 {}% · {} / {}", (frac * 100.0) as i32, fmt_bytes(got), fmt_bytes(tot))
+                            format!(
+                                "下载中 {}% · {} / {}",
+                                (frac * 100.0) as i32,
+                                fmt_bytes(got),
+                                fmt_bytes(tot)
+                            )
                         } else {
                             format!("下载中 · {}", fmt_bytes(got))
                         }
@@ -1061,17 +1349,56 @@ impl App {
                 Phase::Installing => note.to_string(),
             };
             let label = fit_text(&p, &label, regular(11.0), rect.width() - 32.0);
-            p.text(egui::pos2(rect.min.x + 16.0, bottom_y - 18.0), Align2::LEFT_TOP, label, regular(11.0), C_ACCENT);
+            p.text(
+                egui::pos2(rect.min.x + 16.0, bottom_y - 18.0),
+                Align2::LEFT_TOP,
+                label,
+                regular(11.0),
+                C_ACCENT,
+            );
         } else if let Some(ins) = &installed {
             p.circle_filled(egui::pos2(rect.min.x + 21.0, bottom_y + 1.0), 3.5, C_GREEN);
-            let ver = if ins.version.trim().is_empty() { String::new() } else { format!(" · v{}", ins.version.trim()) };
-            let txt = fit_text(&p, &format!("已安装{ver}"), regular(11.5), rect.width() - 108.0);
-            p.text(egui::pos2(rect.min.x + 30.0, bottom_y - 7.0), Align2::LEFT_TOP, txt, regular(11.5), C_GREEN);
+            let ver = if ins.version.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" · v{}", ins.version.trim())
+            };
+            let txt = fit_text(
+                &p,
+                &format!("已安装{ver}"),
+                regular(11.5),
+                rect.width() - 108.0,
+            );
+            p.text(
+                egui::pos2(rect.min.x + 30.0, bottom_y - 7.0),
+                Align2::LEFT_TOP,
+                txt,
+                regular(11.5),
+                C_GREEN,
+            );
             // 卸载
-            let b = Rect::from_min_size(egui::pos2(rect.max.x - 62.0, bottom_y - 12.0), Vec2::new(46.0, 26.0));
-            let resp = paint_button(ui, b, "卸载", Color32::from_rgb(0xF6, 0xF7, 0xFA), C_RED_SOFT, C_MUTED, regular(11.5), ("un", &it.id));
+            let b = Rect::from_min_size(
+                egui::pos2(rect.max.x - 62.0, bottom_y - 12.0),
+                Vec2::new(46.0, 26.0),
+            );
+            let resp = paint_button(
+                ui,
+                b,
+                "卸载",
+                Color32::from_rgb(0xF6, 0xF7, 0xFA),
+                C_RED_SOFT,
+                C_MUTED,
+                regular(11.5),
+                ("un", &it.id),
+            );
             if resp.hovered() {
-                p.text(b.center(), Align2::CENTER_CENTER, "卸载", regular(11.5), C_RED);
+                p.text(
+                    b.center(),
+                    Align2::CENTER_CENTER,
+                    "卸载",
+                    regular(11.5),
+                    C_RED,
+                );
             }
             if resp.clicked() {
                 self.start_uninstall(it);
@@ -1083,12 +1410,36 @@ impl App {
                 None => "未安装".to_string(),
             };
             let txt = fit_text(&p, &meta, regular(11.5), rect.width() - 110.0);
-            p.text(egui::pos2(rect.min.x + 16.0, bottom_y - 7.0), Align2::LEFT_TOP, txt, regular(11.5), C_MUTED);
+            p.text(
+                egui::pos2(rect.min.x + 16.0, bottom_y - 7.0),
+                Align2::LEFT_TOP,
+                txt,
+                regular(11.5),
+                C_MUTED,
+            );
             // 安装
-            let b = Rect::from_min_size(egui::pos2(rect.max.x - 74.0, bottom_y - 14.0), Vec2::new(58.0, 28.0));
-            let resp = paint_button(ui, b, "安装", C_ACCENT_SOFT, C_ACCENT, C_ACCENT, bold_font(12.0), ("in", &it.id));
+            let b = Rect::from_min_size(
+                egui::pos2(rect.max.x - 74.0, bottom_y - 14.0),
+                Vec2::new(58.0, 28.0),
+            );
+            let resp = paint_button(
+                ui,
+                b,
+                "安装",
+                C_ACCENT_SOFT,
+                C_ACCENT,
+                C_ACCENT,
+                bold_font(12.0),
+                ("in", &it.id),
+            );
             if resp.hovered() {
-                p.text(b.center(), Align2::CENTER_CENTER, "安装", bold_font(12.0), Color32::WHITE);
+                p.text(
+                    b.center(),
+                    Align2::CENTER_CENTER,
+                    "安装",
+                    bold_font(12.0),
+                    Color32::WHITE,
+                );
             }
             if resp.clicked() {
                 self.install_prompt = Some(InstallPrompt {
@@ -1100,17 +1451,39 @@ impl App {
         }
 
         // 勾选角标（右上角）
-        let chk = Rect::from_center_size(egui::pos2(rect.max.x - 24.0, rect.min.y + 24.0), Vec2::new(20.0, 20.0));
+        let chk = Rect::from_center_size(
+            egui::pos2(rect.max.x - 24.0, rect.min.y + 24.0),
+            Vec2::new(20.0, 20.0),
+        );
         if selected {
             p.rect_filled(chk, Rounding::same(6.0), C_ACCENT);
-            p.line_segment([chk.left_center() + Vec2::new(4.0, 0.5), chk.center() + Vec2::new(-1.0, 5.0)], sw(2.0, Color32::WHITE));
-            p.line_segment([chk.center() + Vec2::new(-1.0, 5.0), chk.right_center() + Vec2::new(-4.0, -4.5)], sw(2.0, Color32::WHITE));
+            p.line_segment(
+                [
+                    chk.left_center() + Vec2::new(4.0, 0.5),
+                    chk.center() + Vec2::new(-1.0, 5.0),
+                ],
+                sw(2.0, Color32::WHITE),
+            );
+            p.line_segment(
+                [
+                    chk.center() + Vec2::new(-1.0, 5.0),
+                    chk.right_center() + Vec2::new(-4.0, -4.5),
+                ],
+                sw(2.0, Color32::WHITE),
+            );
         } else if hovered || task.is_some() || installed.is_some() || true {
-            p.rect(chk, Rounding::same(6.0), C_CARD, sw(1.2, if hovered { C_BORDER_HOVER } else { C_BORDER }));
+            p.rect(
+                chk,
+                Rounding::same(6.0),
+                C_CARD,
+                sw(1.2, if hovered { C_BORDER_HOVER } else { C_BORDER }),
+            );
         }
 
         // 卡片点击 = 勾选/取消（点在按钮上的那次点击 egui 只给最上层按钮）
-        let on_btn = btn_rect.map(|b| ui.rect_contains_pointer(b)).unwrap_or(false);
+        let on_btn = btn_rect
+            .map(|b| ui.rect_contains_pointer(b))
+            .unwrap_or(false);
         if card_resp.clicked() && !on_btn && task.is_none() {
             if selected {
                 self.selected.remove(&it.id);
@@ -1124,7 +1497,12 @@ impl App {
     }
 
     fn batch_bar(&mut self, ui: &mut Ui) {
-        let picked: Vec<Item> = self.items.iter().filter(|i| self.selected.contains(&i.id)).cloned().collect();
+        let picked: Vec<Item> = self
+            .items
+            .iter()
+            .filter(|i| self.selected.contains(&i.id))
+            .cloned()
+            .collect();
         let total_size: f64 = picked.iter().filter_map(|i| i.size).sum();
         ui.horizontal(|ui| {
             ui.add_space(28.0);
@@ -1132,16 +1510,46 @@ impl App {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 54.0), Sense::hover());
             let p = ui.painter();
             p.rect_filled(rect, Rounding::same(14.0), C_SIDEBAR);
-            p.text(rect.left_center() + Vec2::new(22.0, 0.0), Align2::LEFT_CENTER, format!("已选 {} 款 · 合计约 {}", picked.len(), fmt_mb(total_size)), bold_font(14.0), Color32::WHITE);
+            p.text(
+                rect.left_center() + Vec2::new(22.0, 0.0),
+                Align2::LEFT_CENTER,
+                format!("已选 {} 款 · 合计约 {}", picked.len(), fmt_mb(total_size)),
+                bold_font(14.0),
+                Color32::WHITE,
+            );
             // 清空
-            let clear_rect = Rect::from_center_size(egui::pos2(rect.right() - 190.0, rect.center().y), Vec2::new(64.0, 32.0));
-            let clear_resp = paint_button(ui, clear_rect, "清空", C_SIDEBAR_HOVER, Color32::from_rgb(0x32, 0x38, 0x50), C_SIDEBAR_TEXT, regular(12.5), "batch-clear");
+            let clear_rect = Rect::from_center_size(
+                egui::pos2(rect.right() - 190.0, rect.center().y),
+                Vec2::new(64.0, 32.0),
+            );
+            let clear_resp = paint_button(
+                ui,
+                clear_rect,
+                "清空",
+                C_SIDEBAR_HOVER,
+                Color32::from_rgb(0x32, 0x38, 0x50),
+                C_SIDEBAR_TEXT,
+                regular(12.5),
+                "batch-clear",
+            );
             if clear_resp.clicked() {
                 self.selected.clear();
             }
             // 一键安装
-            let go_rect = Rect::from_center_size(egui::pos2(rect.right() - 88.0, rect.center().y), Vec2::new(116.0, 34.0));
-            let go_resp = paint_button(ui, go_rect, "一键安装", C_ACCENT, C_ACCENT_HOVER, Color32::WHITE, bold_font(13.0), "batch-go");
+            let go_rect = Rect::from_center_size(
+                egui::pos2(rect.right() - 88.0, rect.center().y),
+                Vec2::new(116.0, 34.0),
+            );
+            let go_resp = paint_button(
+                ui,
+                go_rect,
+                "一键安装",
+                C_ACCENT,
+                C_ACCENT_HOVER,
+                Color32::WHITE,
+                bold_font(13.0),
+                "batch-go",
+            );
             if go_resp.clicked() && !picked.is_empty() {
                 self.start_install(picked, None);
             }
@@ -1152,22 +1560,52 @@ impl App {
     fn draw_comps(&mut self, ui: &mut Ui) {
         ui.add_space(24.0);
         let items = self.comp_items.clone();
-        let installed_n = items.iter().filter(|c| self.comp_installed(c) == Some(true)).count();
-        let missing_n = items.iter().filter(|c| self.comp_installed(c) == Some(false)).count();
+        let installed_n = items
+            .iter()
+            .filter(|c| self.comp_installed(c) == Some(true))
+            .count();
+        let missing_n = items
+            .iter()
+            .filter(|c| self.comp_installed(c) == Some(false))
+            .count();
         let tool_n = items.iter().filter(|c| c.kind != "appx").count();
 
         let row_top = ui.cursor().min.y;
-        let btn_rect = Rect::from_min_size(egui::pos2(ui.max_rect().right() - 28.0 - 84.0, row_top + 12.0), Vec2::new(84.0, 32.0));
+        let btn_rect = Rect::from_min_size(
+            egui::pos2(ui.max_rect().right() - 28.0 - 84.0, row_top + 12.0),
+            Vec2::new(84.0, 32.0),
+        );
         ui.horizontal(|ui| {
             ui.add_space(28.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new("精简组件").font(bold_font(25.0)).color(C_TEXT));
+                ui.label(
+                    RichText::new("精简组件")
+                        .font(bold_font(25.0))
+                        .color(C_TEXT),
+                );
                 ui.add_space(2.0);
-                ui.label(RichText::new("微软官方渠道恢复被精简的系统应用、解码扩展与修复工具").font(regular(12.5)).color(C_MUTED));
+                ui.label(
+                    RichText::new("微软官方渠道恢复被精简的系统应用、解码扩展与修复工具")
+                        .font(regular(12.5))
+                        .color(C_MUTED),
+                );
             });
         });
-        let label = if self.comp_scanning { "扫描中…" } else { "重新扫描" };
-        let resp = paint_button(ui, btn_rect, label, C_CARD, C_ACCENT_SOFT, C_TEXT, regular(12.5), "comp-rescan");
+        let label = if self.comp_scanning {
+            "扫描中…"
+        } else {
+            "重新扫描"
+        };
+        let resp = paint_button(
+            ui,
+            btn_rect,
+            label,
+            C_CARD,
+            C_ACCENT_SOFT,
+            C_TEXT,
+            regular(12.5),
+            "comp-rescan",
+        );
         if resp.clicked() && !self.comp_scanning {
             self.start_comp_scan();
         }
@@ -1176,9 +1614,24 @@ impl App {
         // 统计条
         ui.horizontal(|ui| {
             ui.add_space(28.0);
-            self.stat_pill(ui, &format!("已安装 {}", installed_n), C_GREEN_SOFT, C_GREEN);
-            self.stat_pill(ui, &format!("可恢复 {}", missing_n), C_ACCENT_SOFT, C_ACCENT);
-            self.stat_pill(ui, &format!("可选功能与修复工具 {}", tool_n), C_AMBER_SOFT, C_AMBER);
+            self.stat_pill(
+                ui,
+                &format!("已安装 {}", installed_n),
+                C_GREEN_SOFT,
+                C_GREEN,
+            );
+            self.stat_pill(
+                ui,
+                &format!("可恢复 {}", missing_n),
+                C_ACCENT_SOFT,
+                C_ACCENT,
+            );
+            self.stat_pill(
+                ui,
+                &format!("可选功能与修复工具 {}", tool_n),
+                C_AMBER_SOFT,
+                C_AMBER,
+            );
         });
         ui.add_space(12.0);
 
@@ -1195,33 +1648,45 @@ impl App {
         ui.add_space(12.0);
 
         let list = self.comp_filtered();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let avail = (ui.available_width() - 56.0).max(300.0);
-            let gap = 16.0f32;
-            let min_w = 360.0f32;
-            let cols = (((avail + gap) / (min_w + gap)).floor() as usize).clamp(1, 4);
-            let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(300.0, 620.0);
-            let card_h = 102.0f32;
-            for row in list.chunks(cols) {
-                ui.horizontal(|ui| {
-                    ui.add_space(28.0);
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for c in row {
-                        self.comp_card(ui, c, card_w, card_h);
-                    }
-                });
-                ui.add_space(gap - 8.0);
-            }
-            ui.add_space(16.0);
-        });
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let avail = (ui.available_width() - 56.0).max(300.0);
+                let gap = 16.0f32;
+                let min_w = 360.0f32;
+                let cols = (((avail + gap) / (min_w + gap)).floor() as usize).clamp(1, 4);
+                let card_w =
+                    ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(300.0, 620.0);
+                let card_h = 102.0f32;
+                for row in list.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.add_space(28.0);
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for c in row {
+                            self.comp_card(ui, c, card_w, card_h);
+                        }
+                    });
+                    ui.add_space(gap - 8.0);
+                }
+                ui.add_space(16.0);
+            });
     }
 
     fn stat_pill(&self, ui: &mut Ui, text: &str, bg: Color32, fg: Color32) {
-        let galley = ui.painter().layout_no_wrap(text.to_string(), bold_font(12.5), fg);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x + 28.0, 30.0), Sense::hover());
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_string(), bold_font(12.5), fg);
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(galley.size().x + 28.0, 30.0), Sense::hover());
         let p = ui.painter();
         p.rect_filled(rect, Rounding::same(15.0), bg);
-        p.text(rect.center(), Align2::CENTER_CENTER, text, bold_font(12.5), fg);
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            text,
+            bold_font(12.5),
+            fg,
+        );
     }
 
     fn comp_card(&mut self, ui: &mut Ui, c: &CompItem, w: f32, h: f32) {
@@ -1231,22 +1696,52 @@ impl App {
         let installed = self.comp_installed(c);
         let p = ui.painter_at(rect);
 
-        p.rect(rect, Rounding::same(14.0), C_CARD, sw(1.0, if hovered { C_BORDER_HOVER } else { C_BORDER }));
+        p.rect(
+            rect,
+            Rounding::same(14.0),
+            C_CARD,
+            sw(1.0, if hovered { C_BORDER_HOVER } else { C_BORDER }),
+        );
 
-        let icon_rect = Rect::from_min_size(rect.min + Vec2::new(16.0, 16.0), Vec2::new(42.0, 42.0));
+        let icon_rect =
+            Rect::from_min_size(rect.min + Vec2::new(16.0, 16.0), Vec2::new(42.0, 42.0));
         p.rect_filled(icon_rect, Rounding::same(11.0), icon_color(&c.id));
         let glyph: String = c.name.chars().next().unwrap_or('?').to_string();
-        p.text(icon_rect.center(), Align2::CENTER_CENTER, glyph, bold_font(18.0), Color32::WHITE);
+        p.text(
+            icon_rect.center(),
+            Align2::CENTER_CENTER,
+            glyph,
+            bold_font(18.0),
+            Color32::WHITE,
+        );
 
         let text_x = rect.min.x + 70.0;
         let right_reserved = 104.0;
         let max_text_w = (rect.right() - text_x - right_reserved).max(80.0);
         let name = fit_text(&p, &c.name, bold_font(14.5), max_text_w);
-        p.text(egui::pos2(text_x, rect.min.y + 16.0), Align2::LEFT_TOP, name, bold_font(14.5), C_TEXT);
+        p.text(
+            egui::pos2(text_x, rect.min.y + 16.0),
+            Align2::LEFT_TOP,
+            name,
+            bold_font(14.5),
+            C_TEXT,
+        );
         let desc = fit_text(&p, &c.desc, regular(11.5), max_text_w);
-        p.text(egui::pos2(text_x, rect.min.y + 40.0), Align2::LEFT_TOP, desc, regular(11.5), C_MUTED);
+        p.text(
+            egui::pos2(text_x, rect.min.y + 40.0),
+            Align2::LEFT_TOP,
+            desc,
+            regular(11.5),
+            C_MUTED,
+        );
         // 分类小字
-        p.text(egui::pos2(text_x, rect.min.y + 62.0), Align2::LEFT_TOP, &c.category, regular(10.5), C_FAINT);
+        p.text(
+            egui::pos2(text_x, rect.min.y + 62.0),
+            Align2::LEFT_TOP,
+            &c.category,
+            regular(10.5),
+            C_FAINT,
+        );
 
         // 右侧：状态 + 按钮
         let (badge_text, badge_fg, badge_bg) = match (c.kind.as_str(), installed) {
@@ -1256,19 +1751,43 @@ impl App {
             ("feature", _) => ("可选功能", C_ACCENT, C_ACCENT_SOFT),
             _ => ("修复工具", C_AMBER, C_AMBER_SOFT),
         };
-        let badge_w = ui.painter().layout_no_wrap(badge_text.to_string(), regular(10.5), badge_fg).size().x + 16.0;
-        let badge_rect = Rect::from_min_size(egui::pos2(rect.right() - badge_w - 14.0, rect.min.y + 14.0), Vec2::new(badge_w, 22.0));
+        let badge_w = ui
+            .painter()
+            .layout_no_wrap(badge_text.to_string(), regular(10.5), badge_fg)
+            .size()
+            .x
+            + 16.0;
+        let badge_rect = Rect::from_min_size(
+            egui::pos2(rect.right() - badge_w - 14.0, rect.min.y + 14.0),
+            Vec2::new(badge_w, 22.0),
+        );
         p.rect_filled(badge_rect, Rounding::same(11.0), badge_bg);
-        p.text(badge_rect.center(), Align2::CENTER_CENTER, badge_text, regular(10.5), badge_fg);
+        p.text(
+            badge_rect.center(),
+            Align2::CENTER_CENTER,
+            badge_text,
+            regular(10.5),
+            badge_fg,
+        );
 
         // 按钮
         let (label, fill, hover_fill, fg) = if busy {
-            ("处理中…", Color32::from_rgb(0xEE, 0xF0, 0xF6), Color32::from_rgb(0xEE, 0xF0, 0xF6), C_MUTED)
+            (
+                "处理中…",
+                Color32::from_rgb(0xEE, 0xF0, 0xF6),
+                Color32::from_rgb(0xEE, 0xF0, 0xF6),
+                C_MUTED,
+            )
         } else {
             match c.kind.as_str() {
                 "appx" => {
                     if installed == Some(true) {
-                        ("已安装", Color32::from_rgb(0xF4, 0xF5, 0xF9), Color32::from_rgb(0xF4, 0xF5, 0xF9), C_FAINT)
+                        (
+                            "已安装",
+                            Color32::from_rgb(0xF4, 0xF5, 0xF9),
+                            Color32::from_rgb(0xF4, 0xF5, 0xF9),
+                            C_FAINT,
+                        )
                     } else {
                         ("一键恢复", C_ACCENT, C_ACCENT_HOVER, Color32::WHITE)
                     }
@@ -1277,13 +1796,30 @@ impl App {
                 _ => ("执行", C_AMBER_SOFT, C_AMBER, C_AMBER),
             }
         };
-        let btn_rect = Rect::from_min_size(egui::pos2(rect.right() - 86.0, rect.max.y - 40.0), Vec2::new(72.0, 28.0));
+        let btn_rect = Rect::from_min_size(
+            egui::pos2(rect.right() - 86.0, rect.max.y - 40.0),
+            Vec2::new(72.0, 28.0),
+        );
         let enabled = !busy && !(c.kind == "appx" && installed == Some(true));
         let resp = ui.interact(btn_rect, ui.id().with(("comp-btn", &c.id)), Sense::click());
-        let bf = if resp.hovered() && enabled { hover_fill } else { fill };
+        let bf = if resp.hovered() && enabled {
+            hover_fill
+        } else {
+            fill
+        };
         let p = ui.painter();
         p.rect_filled(btn_rect, Rounding::same(8.0), bf);
-        p.text(btn_rect.center(), Align2::CENTER_CENTER, label, bold_font(12.0), if resp.hovered() && enabled { Color32::WHITE } else { fg });
+        p.text(
+            btn_rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            bold_font(12.0),
+            if resp.hovered() && enabled {
+                Color32::WHITE
+            } else {
+                fg
+            },
+        );
         if enabled {
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
@@ -1295,8 +1831,16 @@ impl App {
     // ---- Toast ------------------------------------------------------------
     fn draw_toast(&self, ctx: &egui::Context) {
         let Some(t) = &self.toast else { return };
-        let fade = if t.born.elapsed() > Duration::from_millis(3600) { 0.55 } else { 1.0 };
-        let bg = if t.ok { Color32::from_rgb(0x1D, 0x23, 0x36) } else { Color32::from_rgb(0x7F, 0x1D, 0x1D) };
+        let fade = if t.born.elapsed() > Duration::from_millis(3600) {
+            0.55
+        } else {
+            1.0
+        };
+        let bg = if t.ok {
+            Color32::from_rgb(0x1D, 0x23, 0x36)
+        } else {
+            Color32::from_rgb(0x7F, 0x1D, 0x1D)
+        };
         let text = fit_to_width(ctx, &t.text, regular(13.0), 640.0);
         egui::Area::new(egui::Id::new("toast"))
             .order(egui::Order::Foreground)
@@ -1308,14 +1852,20 @@ impl App {
                     .rounding(Rounding::same(12.0))
                     .inner_margin(egui::Margin::symmetric(18.0, 10.0))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(text).font(regular(13.0)).color(Color32::WHITE));
+                        ui.label(
+                            RichText::new(text)
+                                .font(regular(13.0))
+                                .color(Color32::WHITE),
+                        );
                     });
             });
     }
 
     // ---- 单个安装前的确认弹窗：可改这一款的安装位置 ------------------------
     fn draw_install_prompt(&mut self, ctx: &egui::Context) {
-        let Some(mut p) = self.install_prompt.clone() else { return };
+        let Some(mut p) = self.install_prompt.clone() else {
+            return;
+        };
         let mut open = true;
         let mut do_start = false;
         let mut do_cancel = false;
@@ -1366,6 +1916,9 @@ impl App {
                         "提示：MSI 安装包会尽量按这个目录安装，个别软件可能忽略。"
                     };
                     ui.label(RichText::new(tip).font(regular(11.5)).color(C_AMBER));
+                } else if p.item.installer == "portable" {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("提示：绿色版会直接放进这个文件夹；卸载时只删除程序文件，不会删除文件夹里的其他内容。").font(regular(11.5)).color(C_MUTED));
                 }
                 ui.add_space(12.0);
                 // 固定 32 高，避免 with_layout 在自动高度的窗口里把剩余高度全撑开
@@ -1420,6 +1973,7 @@ impl App {
         let mut do_save_only = false;
         let mut do_reset = false;
         let mut do_open_cache = false;
+        let mut do_clear_cache = false;
         let mut do_pick_dir = false;
         let mut do_save_dir = false;
         let mut do_reset_dir = false;
@@ -1515,9 +2069,14 @@ impl App {
                 ui.label(RichText::new(format!("下载缓存：{}", self.paths.cache().display())).font(regular(11.5)).color(C_MUTED));
                 ui.label(RichText::new(format!("配置与记录：{}", self.paths.root.display())).font(regular(11.5)).color(C_MUTED));
                 ui.add_space(6.0);
-                if pill(ui, "打开数据目录", Color32::from_rgb(0xF1, 0xF2, 0xF6), Color32::from_rgb(0xE4, 0xE6, 0xEE), C_TEXT).clicked() {
-                    do_open_cache = true;
-                }
+                ui.horizontal(|ui| {
+                    if pill(ui, "打开数据目录", Color32::from_rgb(0xF1, 0xF2, 0xF6), Color32::from_rgb(0xE4, 0xE6, 0xEE), C_TEXT).clicked() {
+                        do_open_cache = true;
+                    }
+                    if pill(ui, "清理下载缓存", Color32::from_rgb(0xF1, 0xF2, 0xF6), Color32::from_rgb(0xE4, 0xE6, 0xEE), C_TEXT).clicked() {
+                        do_clear_cache = true;
+                    }
+                });
 
                 ui.add_space(16.0);
                 ui.separator();
@@ -1539,21 +2098,38 @@ impl App {
         }
         if do_save_dir {
             let raw = self.install_dir_edit.trim().to_string();
-            let norm = normalize_windows_path(if raw.is_empty() { DEFAULT_INSTALL_DIR } else { &raw });
+            let norm = normalize_windows_path(if raw.is_empty() {
+                DEFAULT_INSTALL_DIR
+            } else {
+                &raw
+            });
             let applied = self.paths.set_install_dir(&norm);
             self.paths.ensure();
             // 没建成（盘符不存在/没权限）时不改写用户填的路径，只提示当前临时生效的位置
             if applied {
                 self.cfg.install_dir = norm.clone();
                 self.install_dir_edit = norm;
-                self.dir_status = format!("已保存，后续安装都会放到 {}", self.paths.data_root.display());
+                self.dir_status = format!(
+                    "已保存，后续安装都会放到 {}",
+                    self.paths.data_root.display()
+                );
             } else {
                 self.cfg.install_dir = norm.clone();
-                self.dir_status = format!("这个位置建不出来（盘符不存在或没权限），已临时改用 {}", self.paths.data_root.display());
+                self.dir_status = format!(
+                    "这个位置建不出来（盘符不存在或没权限），已临时改用 {}",
+                    self.paths.data_root.display()
+                );
             }
             self.paths.save_config(&self.cfg);
             self.rescan();
-            self.toast(if applied { "安装位置已更新" } else { "该位置不可用，已临时改用备用目录" }, applied);
+            self.toast(
+                if applied {
+                    "安装位置已更新"
+                } else {
+                    "该位置不可用，已临时改用备用目录"
+                },
+                applied,
+            );
         }
         if do_save_fetch || do_save_only {
             self.cfg.manifest_url = self.url_edit.trim().to_string();
@@ -1583,22 +2159,48 @@ impl App {
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
         }
+        if do_clear_cache {
+            if !self.tasks.is_empty() {
+                self.toast("有安装任务进行中，暂时不能清理下载缓存", false);
+            } else {
+                match self.paths.clear_cache() {
+                    Ok(()) => self.toast("下载缓存已清理", true),
+                    Err(e) => self.toast(e, false),
+                }
+            }
+        }
         self.settings_open = open;
     }
 }
 
 fn pill(ui: &mut Ui, label: &str, fill: Color32, hover: Color32, fg: Color32) -> Response {
-    let galley = ui.painter().layout_no_wrap(label.to_string(), regular(12.5), fg);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), regular(12.5), fg);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x + 30.0, 32.0), Sense::hover());
     let resp = ui.interact(rect, ui.id().with(("pill", label)), Sense::click());
     let p = ui.painter();
-    p.rect_filled(rect, Rounding::same(9.0), if resp.hovered() { hover } else { fill });
-    p.text(rect.center(), Align2::CENTER_CENTER, label, regular(12.5), fg);
+    p.rect_filled(
+        rect,
+        Rounding::same(9.0),
+        if resp.hovered() { hover } else { fill },
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        regular(12.5),
+        fg,
+    );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn fit_to_width(ctx: &egui::Context, text: &str, font: FontId, max_w: f32) -> String {
-    let w = ctx.fonts(|f| f.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x);
+    let w = ctx.fonts(|f| {
+        f.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+    });
     if w <= max_w {
         return text.to_string();
     }
@@ -1606,11 +2208,14 @@ fn fit_to_width(ctx: &egui::Context, text: &str, font: FontId, max_w: f32) -> St
     while s.chars().count() > 1 {
         s.pop();
         let t = format!("{s}…");
-        let tw = ctx.fonts(|f| f.layout_no_wrap(t.clone(), font.clone(), Color32::WHITE).size().x);
+        let tw = ctx.fonts(|f| {
+            f.layout_no_wrap(t.clone(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+        });
         if tw <= max_w {
             return t;
         }
     }
     "…".into()
 }
-

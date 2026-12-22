@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 pub const APP_NAME: &str = "轻装";
 pub const APP_TITLE: &str = "轻装 · 软件管家";
-pub const VERSION: &str = "0.2.1";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub const BUILTIN_MANIFEST: &str = include_str!("../assets/manifest.json");
 pub const BUILTIN_COMPONENTS: &str = include_str!("../assets/components.json");
@@ -18,6 +18,16 @@ pub struct Manifest {
     pub updated: String,
     #[serde(default)]
     pub items: Vec<Item>,
+}
+
+/// 只接受 schema 2 的远端清单；空清单也是合法的（用于把仓库里软件全部下架后同步为空）。
+/// 校验 schema 可避免把任意返回 `{}` 的地址误当成"空软件仓库"。
+pub fn parse_remote_manifest(text: &str) -> Result<Manifest, String> {
+    let m: Manifest = serde_json::from_str(text).map_err(|e| format!("清单不是合法 JSON: {e}"))?;
+    if m.schema != 2 {
+        return Err(format!("不支持的清单版本 schema={}（需要 2）", m.schema));
+    }
+    Ok(m)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -44,6 +54,9 @@ pub struct Item {
     pub detect: Detect,
     #[serde(default)]
     pub url: String,
+    /// 可选：主安装包的 SHA-256（64 位十六进制）；填写后客户端下载完会校验
+    #[serde(default)]
+    pub sha256: String,
     #[serde(default)]
     pub mirrors: Vec<String>,
     #[serde(default)]
@@ -79,6 +92,7 @@ impl Item {
             dir_args: Vec::new(),
             detect: Detect::default(),
             url: String::new(),
+            sha256: String::new(),
             mirrors: Vec::new(),
             homepage: String::new(),
             status: String::new(),
@@ -157,13 +171,20 @@ impl Paths {
             .map(PathBuf::from)
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(std::env::temp_dir);
-        Self { root: base.join("QingZhuang"), data_root: PathBuf::from(DEFAULT_INSTALL_DIR) }
+        Self {
+            root: base.join("QingZhuang"),
+            data_root: PathBuf::from(DEFAULT_INSTALL_DIR),
+        }
     }
 
     /// 应用用户设置的安装位置；目录建不出来（盘符不存在 / 没权限）就回退到 %LOCALAPPDATA%\QingZhuang\data，返回是否用上了用户要的目录
     pub fn set_install_dir(&mut self, raw: &str) -> bool {
         let want = normalize_windows_path(raw);
-        let dir = if want.is_empty() { PathBuf::from(DEFAULT_INSTALL_DIR) } else { PathBuf::from(&want) };
+        let dir = if want.is_empty() {
+            PathBuf::from(DEFAULT_INSTALL_DIR)
+        } else {
+            PathBuf::from(&want)
+        };
         if std::fs::create_dir_all(&dir).is_ok() && is_writable_dir(&dir) {
             self.data_root = dir;
             true
@@ -185,6 +206,29 @@ impl Paths {
 
     pub fn cache(&self) -> PathBuf {
         self.data_root.join("Cache")
+    }
+
+    /// 某款软件本次清单条目的缓存目录：`Cache\<id>\<版本>-<URL与校验和指纹>`。
+    /// 清单换了版本或下载地址就会落到新目录，不会复用旧安装包。
+    pub fn cache_entry_dir(&self, it: &Item) -> PathBuf {
+        self.cache()
+            .join(sanitize_dir_name(&it.id, "app"))
+            .join(cache_key(it))
+    }
+
+    /// 安装包下载目标：缓存目录保持原始文件名（绿色版落地时还要沿用这个文件名）。
+    pub fn cache_file_for(&self, it: &Item, file_name: &str) -> PathBuf {
+        self.cache_entry_dir(it).join(file_name)
+    }
+
+    /// 清空下载缓存目录，并重新创建空目录。
+    pub fn clear_cache(&self) -> Result<(), String> {
+        let cache = self.cache();
+        if cache.exists() {
+            std::fs::remove_dir_all(&cache).map_err(|e| format!("清理下载缓存失败: {e}"))?;
+        }
+        std::fs::create_dir_all(&cache).map_err(|e| format!("重建下载缓存目录失败: {e}"))?;
+        Ok(())
     }
 
     /// 某款软件的默认安装目录：<安装根目录>\<软件名>
@@ -212,9 +256,10 @@ impl Paths {
         }
     }
 
-    pub fn record_portable(&self, id: &str, dir: &std::path::Path) {
+    /// 记录绿色版实际落地的 exe 文件路径（老版本记录的是文件夹，读取时兼容）。
+    pub fn record_portable(&self, id: &str, exe: &std::path::Path) {
         let mut m = self.load_portable_map();
-        m.insert(id.to_string(), dir.to_string_lossy().to_string());
+        m.insert(id.to_string(), exe.to_string_lossy().to_string());
         self.save_portable_map(&m);
     }
 
@@ -225,23 +270,30 @@ impl Paths {
         }
     }
 
-    /// 绿色软件实际所在目录：装的时候记录的 → 当前默认位置 → 旧版本位置
-    pub fn portable_dir_for(&self, it: &Item) -> PathBuf {
+    /// 绿色软件实际所在的 exe 文件：安装记录里的文件 → 安装记录里旧版文件夹 → 默认目录 → 旧版目录。
+    /// 旧版记录是文件夹时，只认文件名完全匹配或目录里只有一个 exe 的情况，避免误认别的程序。
+    pub fn portable_exe_for(&self, it: &Item) -> Option<PathBuf> {
+        let expected = expected_portable_exe_name(it);
         if let Some(p) = self.load_portable_map().get(&it.id) {
             let pb = PathBuf::from(p);
-            if pb.exists() {
-                return pb;
+            if pb.is_file() {
+                return Some(pb);
+            }
+            if pb.is_dir() {
+                if let Some(exe) = find_exe_in_dir(&pb, &expected) {
+                    return Some(exe);
+                }
             }
         }
         let def = self.app_dir(it);
-        if def.exists() {
-            return def;
+        if let Some(exe) = find_exe_in_dir(&def, &expected) {
+            return Some(exe);
         }
         let legacy = self.legacy_portable_dir(&it.id);
-        if legacy.exists() {
-            return legacy;
+        if let Some(exe) = find_exe_in_dir(&legacy, &expected) {
+            return Some(exe);
         }
-        def
+        None
     }
 
     pub fn ensure(&self) {
@@ -269,9 +321,9 @@ impl Paths {
         {
             use winreg::enums::HKEY_CURRENT_USER;
             use winreg::RegKey;
-            if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER)
-                .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders")
-            {
+            if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            ) {
                 if let Ok(v) = k.get_value::<String, _>("Desktop") {
                     let expanded = expand_env(&v);
                     if !expanded.is_empty() {
@@ -282,6 +334,66 @@ impl Paths {
         }
         let home = std::env::var_os("USERPROFILE").map(PathBuf::from)?;
         Some(home.join("Desktop"))
+    }
+}
+
+/// 缓存目录用的短键：版本号（只保留安全字符）+ URL/SHA-256 的 FNV-1a 指纹。
+pub fn cache_key(it: &Item) -> String {
+    let mut ver = String::new();
+    for c in it.version.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+            ver.push(c);
+        }
+    }
+    if ver.is_empty() {
+        ver.push_str("v0");
+    }
+    if ver.len() > 24 {
+        ver.truncate(24);
+    }
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in it.url.bytes().chain(it.sha256.bytes()) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{ver}-{:08x}", (h ^ (h >> 32)) as u32)
+}
+
+/// 绿色版落地后应使用的 exe 文件名：优先沿用下载地址里的文件名，不像 exe 就用 <id>.exe。
+pub fn expected_portable_exe_name(it: &Item) -> String {
+    let mut name = file_name_from_url(&it.url, &format!("{}.exe", it.id));
+    if !name.to_ascii_lowercase().ends_with(".exe") {
+        name = format!("{}.exe", it.id);
+    }
+    name
+}
+
+/// 在一个目录里找绿色版 exe：优先精确匹配期望文件名，否则只有目录里恰好一个 exe 时才返回。
+pub fn find_exe_in_dir(dir: &std::path::Path, preferred: &str) -> Option<PathBuf> {
+    if !dir.is_dir() {
+        return None;
+    }
+    if !preferred.is_empty() {
+        let p = dir.join(preferred);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let mut exes: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .map(|x| x.eq_ignore_ascii_case("exe"))
+                    .unwrap_or(false)
+        })
+        .collect();
+    if exes.len() == 1 {
+        exes.pop()
+    } else {
+        None
     }
 }
 
@@ -303,7 +415,9 @@ pub fn normalize_windows_path(raw: &str) -> String {
 pub fn sanitize_dir_name(name: &str, fallback: &str) -> String {
     let cleaned: String = name
         .chars()
-        .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control())
+        .filter(|c| {
+            !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
+        })
         .collect();
     let cleaned = cleaned.trim().trim_end_matches('.').trim().to_string();
     if cleaned.is_empty() {
@@ -360,7 +474,11 @@ pub fn file_name_from_url(url: &str, fallback: &str) -> String {
         .collect();
     let ext_ok = {
         let l = clean.to_ascii_lowercase();
-        l.ends_with(".exe") || l.ends_with(".msi") || l.ends_with(".zip") || l.ends_with(".msix") || l.ends_with(".appx")
+        l.ends_with(".exe")
+            || l.ends_with(".msi")
+            || l.ends_with(".zip")
+            || l.ends_with(".msix")
+            || l.ends_with(".appx")
     };
     if !clean.is_empty() && ext_ok && clean.len() < 120 {
         clean
@@ -383,3 +501,163 @@ pub struct InstalledInfo {
 
 #[allow(dead_code)]
 pub type InstalledMap = HashMap<String, InstalledInfo>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let p = std::env::temp_dir().join(format!("qz-model-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn paths_for(root: &std::path::Path) -> Paths {
+        let cfg = root.join("cfg");
+        let data = root.join("data");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        Paths {
+            root: cfg,
+            data_root: data,
+        }
+    }
+
+    fn item_with(id: &str, url: &str, version: &str) -> Item {
+        let mut it = Item::default_sample();
+        it.id = id.into();
+        it.name = id.into();
+        it.url = url.into();
+        it.version = version.into();
+        it
+    }
+
+    #[test]
+    fn parse_remote_manifest_accepts_empty_schema2() {
+        let m = parse_remote_manifest(r#"{"schema":2,"updated":"2026-12-22","items":[]}"#).unwrap();
+        assert_eq!(m.schema, 2);
+        assert!(m.items.is_empty());
+    }
+
+    #[test]
+    fn parse_remote_manifest_rejects_wrong_schema_or_garbage() {
+        assert!(parse_remote_manifest("{}").is_err());
+        assert!(parse_remote_manifest(r#"{"schema":1,"items":[]}"#).is_err());
+        assert!(parse_remote_manifest("not json").is_err());
+    }
+
+    #[test]
+    fn parse_remote_manifest_reads_sha256_and_sha_field_is_optional() {
+        let txt = r#"{"schema":2,"items":[{"id":"copybox","name":"CopyBox","category":"系统工具","installer":"portable","url":"https://example.com/CopyBox.exe","status":"verified","sha256":"ABCDEF"}]}"#;
+        let m = parse_remote_manifest(txt).unwrap();
+        assert_eq!(m.items[0].sha256, "ABCDEF");
+        let txt2 = r#"{"schema":2,"items":[{"id":"copybox","name":"CopyBox","category":"系统工具","installer":"portable","url":"https://example.com/CopyBox.exe","status":"verified"}]}"#;
+        assert_eq!(parse_remote_manifest(txt2).unwrap().items[0].sha256, "");
+    }
+
+    #[test]
+    fn cache_key_changes_with_version_url_and_sha() {
+        let a = item_with("copybox", "https://example.com/CopyBox.exe", "1.0.0");
+        let mut b = a.clone();
+        b.version = "1.0.1".into();
+        let mut c = a.clone();
+        c.url = "https://example.com/CopyBox-2.exe".into();
+        let mut d = a.clone();
+        d.sha256 = "a".repeat(64);
+        assert_ne!(cache_key(&a), cache_key(&b));
+        assert_ne!(cache_key(&a), cache_key(&c));
+        assert_ne!(cache_key(&a), cache_key(&d));
+        assert!(cache_key(&a).starts_with("1.0.0-"));
+    }
+
+    #[test]
+    fn cache_file_stays_inside_cache_even_with_weird_id() {
+        let root = temp_dir("cache");
+        let paths = paths_for(&root);
+        let it = item_with("../evil\\id", "https://example.com/Setup.exe", "1.0");
+        let dest = paths.cache_file_for(&it, "Setup.exe");
+        assert!(dest.starts_with(paths.cache()));
+        assert_eq!(dest.file_name().unwrap(), "Setup.exe");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn clear_cache_empties_cache_and_recreates_dir() {
+        let root = temp_dir("clear");
+        let paths = paths_for(&root);
+        let f = paths.cache().join("a").join("b.bin");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, b"data").unwrap();
+        paths.clear_cache().unwrap();
+        assert!(paths.cache().is_dir());
+        assert!(!f.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_exe_recorded_as_file_is_found() {
+        let root = temp_dir("portable-file");
+        let paths = paths_for(&root);
+        let shared = root.join("tools");
+        std::fs::create_dir_all(&shared).unwrap();
+        let exe = shared.join("CopyBox.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let it = item_with("copybox", "https://example.com/CopyBox.exe", "5.0.0");
+        paths.record_portable(&it.id, &exe);
+        assert_eq!(paths.portable_exe_for(&it), Some(exe));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn legacy_directory_record_finds_matching_or_single_exe_only() {
+        let root = temp_dir("portable-legacy");
+        let paths = paths_for(&root);
+        let it = item_with("copybox", "https://example.com/CopyBox.exe", "5.0.0");
+        let dir = root.join("legacy-tools");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Other.exe"), b"MZ").unwrap();
+        std::fs::write(dir.join("CopyBox.exe"), b"MZ").unwrap();
+        // 旧版记录的是文件夹，目录里有两个 exe，但能精确找到期望文件名
+        paths.record_portable(&it.id, &dir);
+        assert_eq!(paths.portable_exe_for(&it), Some(dir.join("CopyBox.exe")));
+
+        // 如果目录里只有别的 exe（不匹配期望文件名且不止一个就不猜；只有一个时按单文件目录兼容）
+        let dir2 = root.join("only-one");
+        std::fs::create_dir_all(&dir2).unwrap();
+        std::fs::write(dir2.join("Other.exe"), b"MZ").unwrap();
+        let mut it2 = it.clone();
+        it2.id = "copybox2".into();
+        paths.record_portable(&it2.id, &dir2);
+        assert_eq!(paths.portable_exe_for(&it2), Some(dir2.join("Other.exe")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn normalize_windows_path_handles_slashes_and_trailing() {
+        assert_eq!(normalize_windows_path(r"  D:\Apps\Foo\  "), r"D:\Apps\Foo");
+        assert_eq!(normalize_windows_path("D:/Apps/Foo"), r"D:\Apps\Foo");
+        assert_eq!(normalize_windows_path("D:"), r"D:\");
+        assert_eq!(normalize_windows_path(r"D:\"), r"D:\");
+    }
+
+    #[test]
+    fn file_name_from_url_extracts_clean_name() {
+        assert_eq!(
+            file_name_from_url("https://x.com/a/CopyBox.exe?x=1", "copybox"),
+            "CopyBox.exe"
+        );
+        assert_eq!(
+            file_name_from_url("https://x.com/download/123", "copybox"),
+            "copybox.exe"
+        );
+        assert_eq!(
+            file_name_from_url("https://x.com/My%20App.exe", "myapp"),
+            "My20App.exe"
+        );
+    }
+}

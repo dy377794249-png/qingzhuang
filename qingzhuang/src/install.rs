@@ -16,12 +16,26 @@ pub enum Phase {
 #[allow(dead_code)]
 pub enum Ev {
     Started(String),
-    Progress { id: String, phase: Phase, got: u64, total: Option<u64>, note: String },
-    Done { id: String, ok: bool, message: String },
+    Progress {
+        id: String,
+        phase: Phase,
+        got: u64,
+        total: Option<u64>,
+        note: String,
+    },
+    Done {
+        id: String,
+        ok: bool,
+        message: String,
+    },
     Toast(String),
     /// 精简组件：Appx 包列表扫描完成（PackageFamilyName）
     CompScanDone(Vec<String>),
-    CompDone { id: String, ok: bool, message: String },
+    CompDone {
+        id: String,
+        ok: bool,
+        message: String,
+    },
     /// 远端清单拉取结果
     RemoteManifest(Result<String, String>),
 }
@@ -38,7 +52,16 @@ fn send(tx: &Sender<Ev>, ev: Ev) {
 }
 
 fn progress(tx: &Sender<Ev>, id: &str, phase: Phase, got: u64, total: Option<u64>, note: &str) {
-    send(tx, Ev::Progress { id: id.to_string(), phase, got, total, note: note.to_string() });
+    send(
+        tx,
+        Ev::Progress {
+            id: id.to_string(),
+            phase,
+            got,
+            total,
+            note: note.to_string(),
+        },
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -57,8 +80,12 @@ pub fn launch_elevated_job(job_path: &Path) -> Result<(), String> {
 /// --worker 入口：读 job、跑进程、写结果文件
 pub fn run_worker(job_path: &str) {
     let code = (|| -> i32 {
-        let Ok(text) = std::fs::read_to_string(job_path) else { return -90 };
-        let Ok(job) = serde_json::from_str::<Job>(&text) else { return -91 };
+        let Ok(text) = std::fs::read_to_string(job_path) else {
+            return -90;
+        };
+        let Ok(job) = serde_json::from_str::<Job>(&text) else {
+            return -91;
+        };
         match Command::new(&job.program).args(&job.args).status() {
             Ok(s) => s.code().unwrap_or(-1),
             Err(_) => -2,
@@ -72,10 +99,15 @@ pub fn run_elevated_job(paths: &Paths, tag: &str, job: &Job) -> Result<Option<i3
     let job_path = paths.cache().join(format!("job-{tag}.json"));
     let result_path = PathBuf::from(format!("{}.result", job_path.display()));
     let _ = std::fs::remove_file(&result_path);
-    std::fs::write(&job_path, serde_json::to_string(job).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("写任务文件失败: {e}"))?;
+    std::fs::write(
+        &job_path,
+        serde_json::to_string(job).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("写任务文件失败: {e}"))?;
     let r = launch_elevated_job(&job_path);
-    let code = std::fs::read_to_string(&result_path).ok().and_then(|s| s.trim().parse::<i32>().ok());
+    let code = std::fs::read_to_string(&result_path)
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok());
     let _ = std::fs::remove_file(&job_path);
     let _ = std::fs::remove_file(&result_path);
     r?;
@@ -107,11 +139,25 @@ pub fn install_queue(paths: Paths, items: Vec<Item>, dir_override: Option<String
             match install_one(&paths, &it, target.as_deref(), &tx) {
                 Ok(msg) => {
                     ok_count += 1;
-                    send(&tx, Ev::Done { id: it.id.clone(), ok: true, message: msg });
+                    send(
+                        &tx,
+                        Ev::Done {
+                            id: it.id.clone(),
+                            ok: true,
+                            message: msg,
+                        },
+                    );
                 }
                 Err(e) => {
                     fail_count += 1;
-                    send(&tx, Ev::Done { id: it.id.clone(), ok: false, message: e });
+                    send(
+                        &tx,
+                        Ev::Done {
+                            id: it.id.clone(),
+                            ok: false,
+                            message: e,
+                        },
+                    );
                 }
             }
         }
@@ -148,29 +194,88 @@ fn dir_args_for(it: &Item, dir: &Path) -> Vec<String> {
     }
 }
 
-fn install_one(paths: &Paths, it: &Item, target: Option<&Path>, tx: &Sender<Ev>) -> Result<String, String> {
+fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
+    let want = expected.trim();
+    if want.is_empty() {
+        return Ok(());
+    }
+    let got = net::sha256_file(path)?;
+    if got.eq_ignore_ascii_case(want) {
+        Ok(())
+    } else {
+        Err(format!("SHA-256 校验失败（清单 {want}，实际 {got}）"))
+    }
+}
+
+/// 删除一个缓存文件，并把缓存目录里因此变空的父目录收掉（不会碰缓存目录以外的文件）。
+fn cleanup_cache_entry(paths: &Paths, file: &Path) {
+    let cache = paths.cache();
+    if !file.starts_with(&cache) {
+        return;
+    }
+    let _ = std::fs::remove_file(file);
+    let mut cur = file.parent().map(Path::to_path_buf);
+    while let Some(dir) = cur {
+        if dir == cache || !dir.starts_with(&cache) {
+            break;
+        }
+        if std::fs::remove_dir(&dir).is_err() {
+            break;
+        }
+        cur = dir.parent().map(Path::to_path_buf);
+    }
+}
+
+fn install_one(
+    paths: &Paths,
+    it: &Item,
+    target: Option<&Path>,
+    tx: &Sender<Ev>,
+) -> Result<String, String> {
     if it.url.is_empty() {
         return Err("清单里还没有这条的下载地址".into());
     }
     let file_name = file_name_from_url(&it.url, &it.id);
-    let dest = paths.cache().join(&file_name);
+    let dest = paths.cache_file_for(it, &file_name);
 
-    let cached = dest.metadata().map(|m| m.len() > 1024).unwrap_or(false);
+    let mut cached = dest.metadata().map(|m| m.len() > 1024).unwrap_or(false);
+    if cached && verify_sha256(&dest, &it.sha256).is_err() {
+        // 旧缓存和清单里的 SHA-256 对不上：删掉重新下载
+        cleanup_cache_entry(paths, &dest);
+        cached = false;
+    }
     if !cached {
         let mut urls = vec![it.url.clone()];
         urls.extend(it.mirrors.iter().cloned());
         let mut last_err = String::from("没有可用地址");
         let mut success = false;
         for (i, url) in urls.iter().enumerate() {
-            progress(tx, &it.id, Phase::Downloading, 0, None, if i == 0 { "正在连接" } else { "换备用地址重试" });
+            progress(
+                tx,
+                &it.id,
+                Phase::Downloading,
+                0,
+                None,
+                if i == 0 {
+                    "正在连接"
+                } else {
+                    "换备用地址重试"
+                },
+            );
             let r = net::download(url, &dest, &it.homepage, |got, total| {
                 progress(tx, &it.id, Phase::Downloading, got, total, "");
             });
             match r {
-                Ok(_) => {
-                    success = true;
-                    break;
-                }
+                Ok(_) => match verify_sha256(&dest, &it.sha256) {
+                    Ok(()) => {
+                        success = true;
+                        break;
+                    }
+                    Err(e) => {
+                        cleanup_cache_entry(paths, &dest);
+                        last_err = e;
+                    }
+                },
                 Err(e) => last_err = e,
             }
         }
@@ -206,48 +311,122 @@ fn install_one(paths: &Paths, it: &Item, target: Option<&Path>, tx: &Sender<Ev>)
     let job_path = paths.cache().join(format!("job-{}.json", it.id));
     let result_path = PathBuf::from(format!("{}.result", job_path.display()));
     let _ = std::fs::remove_file(&result_path);
-    std::fs::write(&job_path, serde_json::to_string(&job).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("写任务文件失败: {e}"))?;
+    std::fs::write(
+        &job_path,
+        serde_json::to_string(&job).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("写任务文件失败: {e}"))?;
 
-    progress(tx, &it.id, Phase::WaitingElevation, 0, None, "等待管理员授权，弹窗请点「是」");
+    progress(
+        tx,
+        &it.id,
+        Phase::WaitingElevation,
+        0,
+        None,
+        "等待管理员授权，弹窗请点「是」",
+    );
     let launch = launch_elevated_job(&job_path);
     progress(tx, &it.id, Phase::Installing, 0, None, "正在安装");
-    let code = std::fs::read_to_string(&result_path).ok().and_then(|s| s.trim().parse::<i32>().ok());
+    let code = std::fs::read_to_string(&result_path)
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok());
     let _ = std::fs::remove_file(&job_path);
     let _ = std::fs::remove_file(&result_path);
     launch?;
 
     match code {
         Some(c) if c == 0 || c == 3010 || c == 1641 => {
-            let _ = std::fs::remove_file(&dest); // 装好了就不留着占空间
+            cleanup_cache_entry(paths, &dest);
             Ok("安装完成".into())
         }
-        Some(c) => Err(format!("安装器退出代码 {c}")),
-        None => Err("安装器没有回传结果".into()),
+        Some(c) => {
+            // 安装器明确报错：把这次下载的包清掉，避免下次继续复用坏包
+            cleanup_cache_entry(paths, &dest);
+            Err(format!("安装器退出代码 {c}"))
+        }
+        None => {
+            cleanup_cache_entry(paths, &dest);
+            Err("安装器没有回传结果".into())
+        }
     }
 }
 
 /// 自检用：直接走一遍绿色软件的落地 + 建桌面快捷方式流程
 #[doc(hidden)]
-pub fn selftest_install_portable(paths: &Paths, it: &Item, downloaded: &Path) -> Result<String, String> {
+pub fn selftest_install_portable(
+    paths: &Paths,
+    it: &Item,
+    downloaded: &Path,
+) -> Result<String, String> {
     let dir = paths.app_dir(it);
     install_portable(paths, it, downloaded, &dir)
 }
 
-fn install_portable(paths: &Paths, it: &Item, downloaded: &Path, dir: &Path) -> Result<String, String> {
+/// 把已下载的绿色版 exe 放进目标文件夹并记录实际 exe 路径（不创建快捷方式，方便单元测试）。
+fn place_portable_file(
+    paths: &Paths,
+    it: &Item,
+    downloaded: &Path,
+    dir: &Path,
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败: {e}"))?;
-    // 目标文件名：优先沿用下载时的文件名；若它不像 exe（例如下载地址没有给出带后缀的文件名），用 URL 里的文件名兜底
-    let mut name = downloaded.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    if !name.to_ascii_lowercase().ends_with(".exe") {
-        name = crate::model::file_name_from_url(&it.url, &format!("{}.exe", it.id));
-    }
+    let name = crate::model::expected_portable_exe_name(it);
     let target = dir.join(&name);
-    std::fs::copy(downloaded, &target).map_err(|e| format!("复制失败: {e}"))?;
-    let _ = std::fs::remove_file(downloaded);
-    // 记住实际落地位置，卸载时才能找到（用户可能把这款装到了别处）
-    paths.record_portable(&it.id, dir);
-    create_shortcut(&it.name, &target)?;
-    Ok("已放入安装目录，桌面快捷方式已创建".into())
+    // 只有当这个文件本来就是轻装装的同一款程序时才允许覆盖；否则拒绝覆盖用户已有文件
+    if target.exists() {
+        let ours = paths
+            .portable_exe_for(it)
+            .map(|p| p == target)
+            .unwrap_or(false);
+        if !ours {
+            return Err(format!(
+                "目标文件夹里已经有同名文件 {}，为避免覆盖请换一个安装位置",
+                target.display()
+            ));
+        }
+    }
+    // 先复制到临时文件再替换，复制失败不会留下半截 exe
+    let tmp = dir.join(format!(".{name}.downloading"));
+    if let Err(e) = std::fs::copy(downloaded, &tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("复制失败: {e}"));
+    }
+    // Windows 上 rename 不能覆盖已存在的目标文件：先把旧版改名备份，成功后再删备份；
+    // 新文件落位失败时把旧版恢复回去，避免升级失败把程序弄丢。
+    let backup = dir.join(format!(".{name}.old"));
+    if target.exists() {
+        let _ = std::fs::remove_file(&backup);
+        if let Err(e) = std::fs::rename(&target, &backup) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("替换旧版程序文件失败: {e}"));
+        }
+    }
+    if let Err(e) = std::fs::rename(&tmp, &target) {
+        let _ = std::fs::remove_file(&tmp);
+        if backup.exists() {
+            let _ = std::fs::rename(&backup, &target);
+        }
+        return Err(format!("写入程序文件失败: {e}"));
+    }
+    let _ = std::fs::remove_file(&backup);
+    cleanup_cache_entry(paths, downloaded);
+    // 记住实际落地的是哪个 exe 文件（卸载时只删这个文件，不再递归删整个文件夹）
+    paths.record_portable(&it.id, &target);
+    Ok(target)
+}
+
+fn install_portable(
+    paths: &Paths,
+    it: &Item,
+    downloaded: &Path,
+    dir: &Path,
+) -> Result<String, String> {
+    let target = place_portable_file(paths, it, downloaded, dir)?;
+    let message = match create_shortcut(&it.name, &target) {
+        Ok(()) => "已放入安装目录，桌面快捷方式已创建".to_string(),
+        Err(e) => format!("已放入安装目录，但桌面快捷方式创建失败：{e}"),
+    };
+    Ok(message)
 }
 
 // ---------------------------------------------------------------------------
@@ -263,29 +442,56 @@ pub fn uninstall_queue(paths: Paths, job: (String, Item, Option<String>), tx: Se
             std::thread::sleep(std::time::Duration::from_millis(1500));
         }
         match r {
-            Ok(m) => send(&tx, Ev::Done { id, ok: true, message: m }),
-            Err(e) => send(&tx, Ev::Done { id, ok: false, message: e }),
+            Ok(m) => send(
+                &tx,
+                Ev::Done {
+                    id,
+                    ok: true,
+                    message: m,
+                },
+            ),
+            Err(e) => send(
+                &tx,
+                Ev::Done {
+                    id,
+                    ok: false,
+                    message: e,
+                },
+            ),
         }
     });
 }
 
+fn remove_portable_shortcut(it: &Item) {
+    if let Some(desk) = Paths::desktop_dir() {
+        let _ = std::fs::remove_file(desk.join(format!("{}.lnk", it.name)));
+    }
+}
+
+/// 卸载绿色版：只删除安装记录指向的那一个 exe 文件，绝不递归删除整个文件夹。
+/// 删除后如果所在文件夹正好变空，才顺手把空文件夹收掉；文件夹里还有别的文件就原样保留。
+pub fn uninstall_portable(paths: &Paths, it: &Item) -> Result<String, String> {
+    let Some(exe) = paths.portable_exe_for(it) else {
+        paths.forget_portable(&it.id);
+        remove_portable_shortcut(it);
+        return Err("没有找到便携版程序文件；已清理安装记录和桌面快捷方式".into());
+    };
+    match std::fs::remove_file(&exe) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("删除程序文件失败: {e}")),
+    }
+    if let Some(dir) = exe.parent() {
+        let _ = std::fs::remove_dir(dir); // 只删空目录；非空会失败并保留
+    }
+    paths.forget_portable(&it.id);
+    remove_portable_shortcut(it);
+    Ok("已删除便携版程序文件".into())
+}
+
 fn uninstall_one(paths: &Paths, it: &Item, uninstall: Option<&str>) -> Result<String, String> {
     if it.installer == "portable" {
-        let dir = paths.portable_dir_for(it);
-        // 安全闸：只删软件自己的文件夹，绝不碰安装根目录、盘符根或空路径
-        let safe = dir.exists()
-            && dir != paths.data_root
-            && dir != paths.root
-            && dir.parent().map(|p| p != dir.as_path()).unwrap_or(false)
-            && dir.components().count() > 1;
-        if safe {
-            std::fs::remove_dir_all(&dir).map_err(|e| format!("删除目录失败: {e}"))?;
-        }
-        if let Some(desk) = Paths::desktop_dir() {
-            let _ = std::fs::remove_file(desk.join(format!("{}.lnk", it.name)));
-        }
-        paths.forget_portable(&it.id);
-        return Ok("已删除便携目录".into());
+        return uninstall_portable(paths, it);
     }
     let us = uninstall.unwrap_or("").trim();
     if us.is_empty() {
@@ -322,14 +528,28 @@ pub fn split_command(s: &str) -> (String, String) {
 
 /// 用 ShellExecuteExW 启动程序并等它退出，返回退出码。
 /// verb = "runas" 会弹 UAC；用户点「否」返回 Err。
-pub fn shell_execute_wait(exe: &str, params: &str, verb: &str, show_window: bool) -> Result<i32, String> {
+pub fn shell_execute_wait(
+    exe: &str,
+    params: &str,
+    verb: &str,
+    show_window: bool,
+) -> Result<i32, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
-    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, WaitForSingleObject, INFINITE,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
-    let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() };
+    let wide = |s: &str| -> Vec<u16> {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
     let verb_w = wide(verb);
     let file_w = wide(exe);
     let params_w = wide(params);
@@ -345,7 +565,11 @@ pub fn shell_execute_wait(exe: &str, params: &str, verb: &str, show_window: bool
         sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
         sei.lpVerb = verb_w.as_ptr();
         sei.lpFile = file_w.as_ptr();
-        sei.lpParameters = if params.is_empty() { std::ptr::null() } else { params_w.as_ptr() };
+        sei.lpParameters = if params.is_empty() {
+            std::ptr::null()
+        } else {
+            params_w.as_ptr()
+        };
         sei.nShow = if show_window { SW_SHOWNORMAL } else { SW_HIDE };
         if ShellExecuteExW(&mut sei) == 0 {
             let e = std::io::Error::last_os_error();
@@ -382,7 +606,14 @@ fn hidden_command(program: &str) -> Command {
 /// 跑一段 PowerShell 脚本，返回 (退出码, stdout, stderr)
 pub fn powershell_status(script: &str) -> Result<(i32, String, String), String> {
     let out = hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
         .output()
         .map_err(|e| format!("无法启动 PowerShell: {e}"))?;
     Ok((
@@ -399,7 +630,11 @@ pub fn powershell(script: &str) -> Result<String, String> {
         Ok(out)
     } else {
         let err = err.trim().to_string();
-        Err(if err.is_empty() { format!("PowerShell 退出码 {code}") } else { err })
+        Err(if err.is_empty() {
+            format!("PowerShell 退出码 {code}")
+        } else {
+            err
+        })
     }
 }
 
@@ -409,9 +644,14 @@ fn ps_quote(s: &str) -> String {
 
 /// 在桌面建快捷方式（目标 exe 路径）
 pub fn create_shortcut(name: &str, target: &Path) -> Result<(), String> {
-    let Some(desk) = Paths::desktop_dir() else { return Err("找不到桌面目录".into()) };
+    let Some(desk) = Paths::desktop_dir() else {
+        return Err("找不到桌面目录".into());
+    };
     let lnk = desk.join(format!("{}.lnk", name));
-    let workdir = target.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let workdir = target
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
     let script = format!(
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.WorkingDirectory='{}';$s.Save()",
         ps_quote(&lnk.to_string_lossy()),
@@ -424,7 +664,9 @@ pub fn create_shortcut(name: &str, target: &Path) -> Result<(), String> {
 /// 把单个文件的图标/启动方式打开其所在位置用不到；保留给后续扩展。
 #[allow(dead_code)]
 pub fn reveal_in_explorer(path: &Path) {
-    let _ = Command::new("explorer.exe").arg(format!("/select,{}", path.to_string_lossy())).spawn();
+    let _ = Command::new("explorer.exe")
+        .arg(format!("/select,{}", path.to_string_lossy()))
+        .spawn();
 }
 /// 系统自带的「选择文件夹」对话框；点取消返回 None
 #[cfg(windows)]
@@ -434,12 +676,20 @@ pub fn pick_folder(title: &str) -> Option<String> {
         CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
     };
     use windows_sys::Win32::UI::Shell::{
-        BIF_EDITBOX, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW,
-        SHGetPathFromIDListW,
+        SHBrowseForFolderW, SHGetPathFromIDListW, BIF_EDITBOX, BIF_NEWDIALOGSTYLE,
+        BIF_RETURNONLYFSDIRS, BROWSEINFOW,
     };
-    let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() };
+    let wide = |s: &str| -> Vec<u16> {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
     unsafe {
-        let _ = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        let _ = CoInitializeEx(
+            std::ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        );
         let title_w = wide(title);
         let mut display = [0u16; 260];
         let mut bi: BROWSEINFOW = std::mem::zeroed();
@@ -460,5 +710,159 @@ pub fn pick_folder(title: &str) -> Option<String> {
         }
         let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         Some(String::from_utf16_lossy(&buf[..len]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Item;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let p =
+            std::env::temp_dir().join(format!("qz-install-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn paths_for(root: &Path) -> Paths {
+        let cfg = root.join("cfg");
+        let data = root.join("data");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        Paths {
+            root: cfg,
+            data_root: data,
+        }
+    }
+
+    fn portable_item(name: &str) -> Item {
+        let mut it = Item::default_sample();
+        it.id = "copybox".into();
+        it.name = name.into();
+        it.installer = "portable".into();
+        it.url = "https://example.com/CopyBox.exe".into();
+        it.version = "5.0.0".into();
+        it
+    }
+
+    fn fake_download(paths: &Paths, content: &[u8]) -> PathBuf {
+        let p = paths.cache().join("dl").join("CopyBox.exe");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, content).unwrap();
+        p
+    }
+
+    #[test]
+    fn uninstall_portable_removes_only_own_exe_and_keeps_shared_folder() {
+        let root = temp_dir("shared");
+        let paths = paths_for(&root);
+        let it = portable_item("QzTestPortableShared");
+        let shared = root.join("D_Tools");
+        std::fs::create_dir_all(&shared).unwrap();
+        let exe = shared.join("CopyBox.exe");
+        let sibling = shared.join("我的资料.txt");
+        std::fs::write(&exe, b"MZ").unwrap();
+        std::fs::write(&sibling, b"keep me").unwrap();
+        paths.record_portable(&it.id, &exe);
+
+        let msg = uninstall_portable(&paths, &it).unwrap();
+        assert!(msg.contains("已删除"));
+        assert!(!exe.exists(), "应删除绿色版自己的 exe");
+        assert!(sibling.exists(), "不能删除用户同目录里的其他文件");
+        assert!(shared.is_dir(), "非空文件夹必须保留");
+        assert!(!paths.load_portable_map().contains_key(&it.id));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn uninstall_portable_cleans_empty_app_folder() {
+        let root = temp_dir("empty");
+        let paths = paths_for(&root);
+        let it = portable_item("QzTestPortableEmpty");
+        let dir = root.join("CopyBox");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("CopyBox.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        paths.record_portable(&it.id, &exe);
+
+        uninstall_portable(&paths, &it).unwrap();
+        assert!(!exe.exists());
+        assert!(!dir.exists(), "变空的软件专属文件夹应顺手收掉");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_install_refuses_to_overwrite_unrelated_same_name_file() {
+        let root = temp_dir("no-overwrite");
+        let paths = paths_for(&root);
+        let it = portable_item("QzTestPortableNoOverwrite");
+        let shared = root.join("tools");
+        std::fs::create_dir_all(&shared).unwrap();
+        let existing = shared.join("CopyBox.exe");
+        std::fs::write(&existing, b"user's own exe").unwrap();
+        let downloaded = fake_download(&paths, b"MZ-new");
+
+        let err = place_portable_file(&paths, &it, &downloaded, &shared).unwrap_err();
+        assert!(err.contains("同名文件"), "err={err}");
+        assert_eq!(std::fs::read(&existing).unwrap(), b"user's own exe");
+        assert!(downloaded.exists(), "失败时不应该删掉下载缓存");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_reinstall_overwrites_its_own_previous_file() {
+        let root = temp_dir("upgrade");
+        let paths = paths_for(&root);
+        let it = portable_item("QzTestPortableUpgrade");
+        let dir = paths.app_dir(&it);
+        let d1 = fake_download(&paths, b"v1");
+        let target = place_portable_file(&paths, &it, &d1, &dir).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"v1");
+        let d2 = fake_download(&paths, b"v2");
+        let target2 = place_portable_file(&paths, &it, &d2, &dir).unwrap();
+        assert_eq!(target, target2);
+        assert_eq!(std::fs::read(&target2).unwrap(), b"v2");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn verify_sha256_accepts_match_and_rejects_mismatch() {
+        let root = temp_dir("sha");
+        let p = root.join("sample.bin");
+        std::fs::write(&p, b"abc").unwrap();
+        let good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(verify_sha256(&p, "").is_ok());
+        assert!(verify_sha256(&p, good).is_ok());
+        assert!(verify_sha256(&p, &good.to_uppercase()).is_ok());
+        assert!(verify_sha256(&p, &"0".repeat(64)).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cleanup_cache_entry_never_touches_files_outside_cache() {
+        let root = temp_dir("cleanup");
+        let paths = paths_for(&root);
+        let inside = paths
+            .cache()
+            .join("copybox")
+            .join("5.0.0-abcd")
+            .join("CopyBox.exe");
+        std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
+        std::fs::write(&inside, b"x").unwrap();
+        cleanup_cache_entry(&paths, &inside);
+        assert!(!inside.exists());
+        assert!(!inside.parent().unwrap().exists(), "空缓存子目录应被清理");
+
+        let outside = root.join("important.txt");
+        std::fs::write(&outside, b"keep").unwrap();
+        cleanup_cache_entry(&paths, &outside);
+        assert!(outside.exists(), "缓存目录以外的文件绝不能删");
+        let _ = std::fs::remove_dir_all(root);
     }
 }

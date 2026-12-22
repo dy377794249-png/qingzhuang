@@ -30,13 +30,28 @@ fn run_selftest(report: &str) {
     paths.ensure();
     let _ = writeln!(out, "== QingZhuang {} selftest ==", model::VERSION);
     let _ = writeln!(out, "root: {}", paths.root.display());
-    let _ = writeln!(out, "default install dir ok: {} -> {}", paths.set_install_dir(model::DEFAULT_INSTALL_DIR), paths.data_root.display());
-    let _ = writeln!(out, "app dir sample: {}", paths.app_dir(&model::Item::default_sample()).display());
+    let _ = writeln!(
+        out,
+        "default install dir ok: {} -> {}",
+        paths.set_install_dir(model::DEFAULT_INSTALL_DIR),
+        paths.data_root.display()
+    );
+    let _ = writeln!(
+        out,
+        "app dir sample: {}",
+        paths.app_dir(&model::Item::default_sample()).display()
+    );
 
     match serde_json::from_str::<model::Manifest>(model::BUILTIN_MANIFEST) {
         Ok(m) => {
             let ok = m.items.iter().filter(|i| i.is_verified()).count();
-            let _ = writeln!(out, "manifest: {} items, {} verified, updated {}", m.items.len(), ok, m.updated);
+            let _ = writeln!(
+                out,
+                "manifest: {} items, {} verified, updated {}",
+                m.items.len(),
+                ok,
+                m.updated
+            );
             let apps = detect::scan_installed();
             let _ = writeln!(out, "registry apps scanned: {}", apps.len());
             let inst = detect::resolve_installed(&apps, &paths, &m.items);
@@ -51,18 +66,32 @@ fn run_selftest(report: &str) {
                 let r = net::download(&it.url, &dest, &it.homepage, |_, _| {});
                 match r {
                     Ok(n) => {
-                        let _ = writeln!(out, "download ok: copybox {} bytes in {:?}, is_pe={}", n, t.elapsed(), std::fs::read(&dest).map(|b| b.starts_with(b"MZ")).unwrap_or(false));
+                        let _ = writeln!(
+                            out,
+                            "download ok: copybox {} bytes in {:?}, is_pe={}",
+                            n,
+                            t.elapsed(),
+                            std::fs::read(&dest)
+                                .map(|b| b.starts_with(b"MZ"))
+                                .unwrap_or(false)
+                        );
                         // 顺带验证：绿色软件落地目录 + PowerShell 建桌面快捷方式，然后把痕迹清掉
                         match install::selftest_install_portable(&paths, it, &dest) {
                             Ok(m) => {
                                 let app_dir = paths.app_dir(it);
-                                let target = app_dir.join("CopyBox.exe");
-                                let lnk = model::Paths::desktop_dir().map(|d| d.join(format!("{}.lnk", it.name)));
+                                let target = app_dir.join(model::expected_portable_exe_name(it));
+                                let lnk = model::Paths::desktop_dir()
+                                    .map(|d| d.join(format!("{}.lnk", it.name)));
                                 let ok_copy = target.exists();
                                 let ok_lnk = lnk.as_ref().map(|p| p.exists()).unwrap_or(false);
-                                let recorded = paths.load_portable_map().get("copybox").cloned().unwrap_or_default();
-                                let ok_rec = recorded.eq_ignore_ascii_case(&app_dir.to_string_lossy());
-                                let _ = writeln!(out, "portable test ok: {m}; dir={}; exe_in_dir={ok_copy}; desktop_lnk={ok_lnk}; recorded={ok_rec}", app_dir.display());
+                                let recorded = paths
+                                    .load_portable_map()
+                                    .get("copybox")
+                                    .cloned()
+                                    .unwrap_or_default();
+                                let ok_rec =
+                                    recorded.eq_ignore_ascii_case(&target.to_string_lossy());
+                                let _ = writeln!(out, "portable test ok: {m}; dir={}; exe={}; exe_in_dir={ok_copy}; desktop_lnk={ok_lnk}; recorded_exe={ok_rec}", app_dir.display(), target.display());
                                 let _ = std::fs::remove_file(&dest);
                                 let _ = std::fs::remove_dir_all(&app_dir);
                                 paths.forget_portable("copybox");
@@ -86,11 +115,22 @@ fn run_selftest(report: &str) {
             let _ = writeln!(out, "manifest parse error: {e}");
         }
     }
-    let _ = writeln!(out, "manifest candidates(default): {}", net::manifest_candidates(model::DEFAULT_MANIFEST_URL).len());
+    let _ = writeln!(
+        out,
+        "manifest candidates(default): {}",
+        net::manifest_candidates(model::DEFAULT_MANIFEST_URL).len()
+    );
     let t2 = Instant::now();
-    match net::get_text("https://api.github.com/repos/dy377794249-png/qingzhuang/contents/manifest.json") {
+    match net::get_text(
+        "https://api.github.com/repos/dy377794249-png/qingzhuang/contents/manifest.json",
+    ) {
         Ok(t) => {
-            let _ = writeln!(out, "remote manifest via api ok: {} bytes in {:?}", t.len(), t2.elapsed());
+            let _ = writeln!(
+                out,
+                "remote manifest via api ok: {} bytes in {:?}",
+                t.len(),
+                t2.elapsed()
+            );
         }
         Err(e) => {
             let _ = writeln!(out, "remote manifest via api FAILED: {e}");

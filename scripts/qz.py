@@ -43,7 +43,7 @@ NAME_MAX = 40
 UA = "QingZhuang-Manifest-Checker/2.0 (+https://github.com/dy377794249-png/qingzhuang)"
 
 FILE_KEYS = ["id", "name", "vendor", "category", "version", "size", "installer",
-             "silentArgs", "dirArgs", "detect", "url", "mirrors", "homepage", "status", "note"]
+             "silentArgs", "dirArgs", "detect", "url", "sha256", "mirrors", "homepage", "status", "note"]
 ITEM_KEYS = FILE_KEYS
 
 
@@ -133,6 +133,9 @@ def validate_app(data, expect_id=None):
     url = need_str("url")
     if url and not re.match(r"^https?://", url):
         errs.append("url 必须以 http:// 或 https:// 开头")
+    sha = need_str("sha256", required=False).strip()
+    if sha and not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
+        errs.append("sha256 必须是 64 位十六进制（可留空；可用: python scripts/qz.py hash <url> 获取）")
     mirrors = data.get("mirrors")
     if mirrors is not None:
         if not isinstance(mirrors, list) or any(not isinstance(x, str) for x in mirrors):
@@ -165,6 +168,7 @@ def canonical_item(data):
         "dirArgs": list(data.get("dirArgs") or []),
         "detect": {"keyName": det.get("keyName") or "", "displayName": det.get("displayName") or ""},
         "url": data["url"],
+        "sha256": (data.get("sha256") or "").strip().lower(),
         "mirrors": list(data.get("mirrors") or []),
         "homepage": data.get("homepage") or "",
         "status": data["status"],
@@ -423,7 +427,7 @@ def cmd_check(repo, args):
 def set_from_args(data, args, creating=False):
     """把命令行里给了值的选项写进条目的 dict"""
     simple = [("vendor", "vendor"), ("category", "category"), ("version", "version"), ("installer", "installer"),
-              ("url", "url"), ("homepage", "homepage"), ("status", "status"), ("note", "note")]
+              ("url", "url"), ("sha256", "sha256"), ("homepage", "homepage"), ("status", "status"), ("note", "note")]
     for attr, key in simple:
         v = getattr(args, attr, None)
         if v is not None:
@@ -466,6 +470,8 @@ def file_form(item):
         "displayName": (item.get("detect") or {}).get("displayName") or item["name"],
     }
     out["url"] = item["url"]
+    if item.get("sha256"):
+        out["sha256"] = item["sha256"]
     if item.get("mirrors"):
         out["mirrors"] = list(item["mirrors"])
     out["homepage"] = item.get("homepage") or ""
@@ -487,6 +493,7 @@ def add_common_args(p):
     p.add_argument("--display-name", help="注册表显示名关键字")
     p.add_argument("--mirror", dest="mirrors", action="append", help="备用下载地址，可重复写多次")
     p.add_argument("--url", help="官方下载直链（https:// 开头）")
+    p.add_argument("--sha256", help="可选的安装包 SHA-256（64 位十六进制，可用 qz.py hash <url> 获取）")
     p.add_argument("--homepage", help="软件主页 / 下载页")
     p.add_argument("--status", help="状态：" + " / ".join(STATUSES) + "（默认 verified）")
     p.add_argument("--note", help="备注")
@@ -511,6 +518,7 @@ def cmd_add(repo, args):
         "dirArgs": [],
         "detect": {"keyName": "", "displayName": args.name},
         "url": "",
+        "sha256": "",
         "mirrors": [],
         "homepage": "",
         "status": "verified",
@@ -613,6 +621,35 @@ def cmd_show(repo, args):
     return 0
 
 
+def cmd_hash(repo, args):
+    """下载一个地址并输出 SHA-256，方便填到 apps/<id>.json 的 sha256 字段。"""
+    import hashlib
+
+    req = urllib.request.Request(args.url, headers={"User-Agent": UA, "Accept": "*/*"})
+    h = hashlib.sha256()
+    got = 0
+    try:
+        with urllib.request.urlopen(req, timeout=args.timeout) as r:
+            total = r.headers.get("Content-Length")
+            total_n = int(total) if total and total.isdigit() else 0
+            while True:
+                chunk = r.read(1024 * 1024)
+                if not chunk:
+                    break
+                h.update(chunk)
+                got += len(chunk)
+                if total_n and total_n > 0:
+                    print(f"\r  下载中 {got * 100 // total_n}%", end="", file=sys.stderr, flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"✗ 下载失败: {e}")
+        return 1
+    if total_n and got < total_n:
+        print(f"\n✗ 下载不完整（{got}/{total_n} 字节）")
+        return 1
+    print(f"\r  SHA-256 ({got} 字节): {h.hexdigest()}")
+    return 0
+
+
 # ---- 入口 -------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(prog="qz.py", description="轻装软件清单维护工具：apps/*.json → manifest.json")
@@ -661,6 +698,11 @@ def main():
     p = sub.add_parser("show", help="查看某款软件的 json")
     p.add_argument("id")
     p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("hash", help="下载一个地址并输出安装包 SHA-256")
+    p.add_argument("url", help="安装包下载直链")
+    p.add_argument("--timeout", type=int, default=120, help="超时秒数（默认 120）")
+    p.set_defaults(func=cmd_hash)
 
     args = parser.parse_args()
     repo = Repo(repo_root(args.root))

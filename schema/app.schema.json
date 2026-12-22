@@ -50,6 +50,11 @@
       "pattern": "^https?://",
       "description": "官方原版安装包直链；GitHub 项目推荐用 releases/latest/download/<文件名> 永久直链"
     },
+    "sha256": {
+      "type": "string",
+      "pattern": "^([0-9a-fA-F]{64})?$",
+      "description": "可选。主安装包的 SHA-256（64 位十六进制，可留空）；填写后客户端下载完成会校验，防止下到被篡改或不完整的文件。可用 python scripts/qz.py hash <url> 获取"
+    },
     "mirrors": {
       "type": "array",
       "items": { "type": "string", "pattern": "^https?://" },

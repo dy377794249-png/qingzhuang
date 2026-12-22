@@ -3,18 +3,31 @@ use winreg::enums::*;
 use winreg::RegKey;
 
 const UNINSTALL_KEYS: [(isize, &str); 3] = [
-    (HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-    (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-    (HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+    (
+        HKEY_LOCAL_MACHINE,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+    ),
+    (
+        HKEY_LOCAL_MACHINE,
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+    ),
+    (
+        HKEY_CURRENT_USER,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+    ),
 ];
 
 /// 扫三处卸载键，返回本机所有已装软件
 pub fn scan_installed() -> Vec<InstalledInfo> {
     let mut out = Vec::new();
     for (root, sub) in UNINSTALL_KEYS {
-        let Ok(key) = RegKey::predef(root).open_subkey(sub) else { continue };
+        let Ok(key) = RegKey::predef(root).open_subkey(sub) else {
+            continue;
+        };
         for name in key.enum_keys().flatten() {
-            let Ok(child) = key.open_subkey(&name) else { continue };
+            let Ok(child) = key.open_subkey(&name) else {
+                continue;
+            };
             let get = |n: &str| child.get_value::<String, _>(n).unwrap_or_default();
             let display = get("DisplayName");
             if display.trim().is_empty() {
@@ -41,7 +54,10 @@ pub fn find_match<'a>(apps: &'a [InstalledInfo], d: &Detect) -> Option<&'a Insta
             return Some(a);
         }
         // MSI 的注册表子键是大写 ProductCode，大小写不敏感已覆盖；这里再兜一次花括号形态
-        if let Some(a) = apps.iter().find(|a| a.key.eq_ignore_ascii_case(&format!("{{{key}}}"))) {
+        if let Some(a) = apps
+            .iter()
+            .find(|a| a.key.eq_ignore_ascii_case(&format!("{{{key}}}")))
+        {
             return Some(a);
         }
     }
@@ -55,21 +71,17 @@ pub fn find_match<'a>(apps: &'a [InstalledInfo], d: &Detect) -> Option<&'a Insta
     })
 }
 
-/// 绿色软件（portable）不走注册表，看落地目录里的 exe 在不在
+/// 绿色软件（portable）不走注册表，只认记录/默认目录里实际存在的 exe 文件
 pub fn portable_installed(paths: &Paths, item: &Item) -> Option<std::path::PathBuf> {
-    let dir = paths.portable_dir_for(item);
-    let entries = std::fs::read_dir(&dir).ok()?;
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.extension().map(|x| x.eq_ignore_ascii_case("exe")).unwrap_or(false) {
-            return Some(p);
-        }
-    }
-    None
+    paths.portable_exe_for(item)
 }
 
 /// 把清单里每条软件的已装状态算出来：Some(InstalledInfo) 表示已装
-pub fn resolve_installed(apps: &[InstalledInfo], paths: &Paths, items: &[Item]) -> Vec<(String, InstalledInfo)> {
+pub fn resolve_installed(
+    apps: &[InstalledInfo],
+    paths: &Paths,
+    items: &[Item],
+) -> Vec<(String, InstalledInfo)> {
     let mut out = Vec::new();
     for it in items {
         if it.installer == "portable" {

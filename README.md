@@ -8,6 +8,14 @@
 
 ![软件中心](截图/01-软件中心.png)
 
+## v0.2.2 新增（安全与可靠性加固）
+
+- **绿色版卸载防误删**：`installed.json` 改为记录实际落地的 exe 文件路径；卸载只删除这个程序文件和桌面快捷方式，文件夹里还有别的文件就保留；重装不会覆盖目标文件夹里的同名无关文件。
+- **下载校验与缓存隔离**：清单支持可选 `sha256`（`qz.py hash <url>` 可生成），下载完成自动校验；缓存按 `<id>/<版本+地址指纹>/<原文件名>` 隔离，清单换版本/换地址不会复用旧包；安装器报错会清理坏包；设置页新增「清理下载缓存」。
+- **同步更可靠**：空清单可正常同步；GitHub 仓库主页同时尝试 `main` / `master` 默认分支；代理/CDN 返回的 200 错误页不会顶掉有效清单。
+- **文档与许可证**：修正 `SKILL.md`、`使用说明.md` 中错误的“右上角齿轮设置”为真实的「左侧栏最下面 → 设置」；补 MIT `LICENSE`；版本号统一由 `Cargo.toml` 提供。
+- **自动测试**：GitHub Actions 新增 Windows Rust 检查（`cargo fmt --check` / `cargo test` / `cargo clippy` / `cargo build --release`），Python 清单工具也增加单元测试。
+
 ## v0.2.1 新增（单仓库）
 
 - **两个仓库合并为一个**：清单相关的 `apps/*.json`、根目录 `manifest.json`、`scripts/qz.py`、`schema.md`、`SKILL.md`、`templates/`、`schema/`、`.github/workflows/check.yml` 全部搬进本仓库根目录，和客户端源码 `qingzhuang/` 放在一起；加软件、改链接、发客户端都只在这一个仓库里完成。
@@ -27,9 +35,9 @@
 - 默认从本仓库拉取清单（21 款：微信、豆包、豆包输入法、WPS Office、火绒、雷神加速器、Steam、WeGame、猫眼浏览器、ego lite、Ghost Downloader、果核看图、OPPO 互联、Snow Shot、WorkBuddy、DSH NEXT、ZCode、Nola Translator、CC-Switch、酷呆桌面、CopyBox 等），点击才下载。
 - 支持搜索（名称 / 厂商 / 分类 / id）、分类筛选、多选批量安装、已装版本号识别、一键卸载。
 - 单个「安装」会先弹出安装确认框：显示这一款的安装目录，可「更改位置…」「恢复默认位置」，确认后才开始；批量「一键安装」按默认目录走。
-- 安装链路：下载到 `<安装根目录>\Cache` → `runas` 拉起提权 worker（弹一次 UAC）→ 官方安装包 + 静默参数 + 目录参数 → 成功后清理安装包并刷新已安装状态。
-- 绿色软件（如 CopyBox）直接放到 `<安装根目录>\CopyBox\` 并创建桌面快捷方式，实际路径写入 `%LOCALAPPDATA%\QingZhuang\installed.json`。
-- 安装包下载走 Windows 原生 TLS（schannel），自动识别系统代理；下载先写 `.part` 再改名，支持大小校验。
+- 安装链路：下载到 `<安装根目录>\Cache\<id>\<版本指纹>\` → `runas` 拉起提权 worker（弹一次 UAC）→ 官方安装包 + 静默参数 + 目录参数 → 成功后清理安装包并刷新已安装状态。
+- 绿色软件（如 CopyBox）直接放到 `<安装根目录>\CopyBox\` 并创建桌面快捷方式，记录实际 exe 文件路径到 `%LOCALAPPDATA%\QingZhuang\installed.json`；卸载只删除这个 exe，不递归删除文件夹。
+- 安装包走 Windows 原生 TLS（schannel），自动识别系统代理；下载先写 `.part` 再改名、校验大小；清单填写了 `sha256` 时还会校验 SHA-256，缓存按版本/地址隔离并可一键清理。
 
 ### 精简组件
 - 26 项：19 个微软商店应用 / 解码扩展（Appx）、4 个 Windows 可选功能（WSL、.NET 3.5、Hyper-V、虚拟机平台）、3 个修复工具（SFC、DISM、重置商店缓存）。
@@ -42,9 +50,9 @@
 ### 在线软件仓库（规则 v2，同仓库根目录）
 - 仓库：<https://github.com/dy377794249-png/qingzhuang>。客户端默认已内置该地址，新电脑装上即用；「设置 → 清单仓库」可填任意 GitHub 仓库 / raw 地址并点「保存并拉取」。
 - 仓库结构：`apps/<id>.json`（每款软件一个文件，20 行左右）→ `python scripts/qz.py build` → 生成根目录 `manifest.json`（并同步到 `qingzhuang/assets/manifest.json`），客户端只读 `manifest.json`。
-- 规则要点（完整见 [`schema.md`](schema.md)）：`id` 全小写且与文件名一致；分类固定 8 类；`installer` 六选一（`nsis` / `inno` / `msi` / `chromium` / `custom` / `portable`）；`silentArgs` 静默参数；`dirArgs` 可选自定义目录模板（`{dir}` 占位）；`detect.keyName` / `displayName` 匹配注册表卸载项；`status` 为 `verified` 才显示。机器可读规则见 [`schema/app.schema.json`](schema/app.schema.json)。
-- 维护工具 [`scripts/qz.py`](scripts/qz.py)（Python 标准库，无第三方依赖）：`build`、`check --online`、`add`、`update`、`remove`、`new`、`list`、`show`；[`SKILL.md`](SKILL.md) 写清所有规则与步骤，换任何 AI Agent 都能接管。
-- 拉取策略：把仓库主页 / blob / raw 链接展开成 6 条候选并发请求；api / raw / gh-proxy 等新鲜源谁先成功立刻用，jsDelivr 等 CDN 缓存源只做兜底（最多等 1.8 秒新鲜源）；全部失败静默回落内置清单。
+- 规则要点（完整见 [`schema.md`](schema.md)）：`id` 全小写且与文件名一致；分类固定 8 类；`installer` 六选一（`nsis` / `inno` / `msi` / `chromium` / `custom` / `portable`）；`silentArgs` 静默参数；`dirArgs` 可选自定义目录模板（`{dir}` 占位）；`sha256` 可选安装包校验和；`detect.keyName` / `displayName` 匹配注册表卸载项；`status` 为 `verified` 才显示。机器可读规则见 [`schema/app.schema.json`](schema/app.schema.json)。
+- 维护工具 [`scripts/qz.py`](scripts/qz.py)（Python 标准库，无第三方依赖）：`build`、`check --online`、`add`、`update`、`remove`、`new`、`list`、`show`、`hash`；[`SKILL.md`](SKILL.md) 写清所有规则与步骤，换任何 AI Agent 都能接管。
+- 拉取策略：把仓库主页 / blob / raw 链接展开成 6 条候选（仓库主页同时尝试 `main` 和 `master`，共 12 条）并发请求；api / raw / gh-proxy 等新鲜源谁先成功立刻用，jsDelivr 等 CDN 缓存源只做兜底（最多等 1.8 秒新鲜源）；返回内容必须能解析为 schema 2 清单才生效，全部失败静默回落内置清单。
 - 以后加软件、改版本号、换下载源，只改 `apps/*.json`（或 `qz.py add/update`）并 push，客户端下次启动自动生效，**不用重新打包 EXE**。
 
 ![设置](截图/03-设置.png)
@@ -120,7 +128,7 @@ qingzhuang/                    # 单仓库根目录
 ├─ SKILL.md                    # 任意 AI Agent 接管手册
 ├─ report.md                   # 最近一次链接检查报告
 ├─ .github/workflows/check.yml # 自动校验 + 重建清单 + 每日验链
-├─ qingzhuang/                 # 客户端 Rust 工程（约 2700 行，7 个模块）
+├─ qingzhuang/                 # 客户端 Rust 工程（约 3200 行，7 个模块）
 │  ├─ src/
 │  │  ├─ main.rs               # 入口 + 隐藏的 --worker / --selftest / --screenshot
 │  │  ├─ model.rs              # 数据结构（Item / Manifest / Config / Paths）、默认清单地址、安装目录与便携版记录
@@ -157,7 +165,12 @@ qingzhuang/                    # 单仓库根目录
 - 软件出新版后（如豆包 / 火绒安装包文件名带版本号），需更新清单对应 `url` 与 `version`；GitHub 项目推荐 `releases/latest/download/<文件名>` 永久直链。
 - Appx 恢复第三级 `winget --source msstore` 需本机有 winget 且能访问微软商店；前两级不依赖联网。
 
+## 许可证
+
+本项目采用 MIT 许可证，详见 [`LICENSE`](LICENSE)。Fork、修改、再分发时保留原版权与许可声明即可。
+
 ## 版本
+- v0.2.2：绿色版卸载防误删（只删实际 exe）；下载支持可选 `sha256` 校验 + 缓存按版本隔离 + 失败清理坏包 + 设置页「清理下载缓存」；空清单同步与 `main`/`master` 默认分支兼容；修正小白文档设置入口；补 MIT LICENSE；统一版本号来源；新增 Rust 与 Python 自动测试。
 - v0.2.1：客户端与清单合并为单仓库 `qingzhuang`；客户端默认清单地址改为本仓库；`qz.py build` 与 Actions 自动同步 `qingzhuang/assets/manifest.json`；`SKILL.md` 补充“拿一个仓库搭自己的软件商店”的完整步骤。
 - v0.2.0：可选安装位置（默认 `D:\QingZhuang` + 设置全局 + 单软件确认弹窗 + 目录参数适配 + 便携版路径记录）；软件仓库可更换且全量同步（新鲜源优先）；清单规则 v2 + 自动生成索引 + `qz.py` CLI + `SKILL.md` + Actions 定时校验。
 - v0.1.1：默认接入在线清单仓库，6 路候选并发拉取，设置界面文案优化。

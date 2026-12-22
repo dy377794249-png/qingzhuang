@@ -37,7 +37,11 @@ fn system_proxy() -> Option<String> {
                             Some(s.to_string())
                         };
                         if let Some(p) = pick {
-                            return Some(if p.contains("://") { p } else { format!("http://{p}") });
+                            return Some(if p.contains("://") {
+                                p
+                            } else {
+                                format!("http://{p}")
+                            });
                         }
                     }
                 }
@@ -74,18 +78,42 @@ fn agent(url: &str, read_timeout: u64) -> ureq::Agent {
 /// 拉文本（清单）。api.github.com 自动带 raw 媒体类型，拿到的是文件原文而不是 base64 JSON。
 pub fn get_text(url: &str) -> Result<String, String> {
     let a = agent(url, 12);
-    let accept = if url.starts_with("https://api.github.com/") { "application/vnd.github.raw+json" } else { "*/*" };
+    let accept = if url.starts_with("https://api.github.com/") {
+        "application/vnd.github.raw+json"
+    } else {
+        "*/*"
+    };
     match a.get(url).set("Accept", accept).call() {
         Ok(r) => r.into_string().map_err(|e| format!("读取失败: {e}")),
         Err(e) => Err(format!("{e}")),
     }
 }
 
+/// 一条候选清单地址；cached=true 表示 jsDelivr 这类可能拿到旧缓存的 CDN 源。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub url: String,
+    pub cached: bool,
+}
+
+impl Candidate {
+    fn fresh(url: String) -> Self {
+        Self { url, cached: false }
+    }
+    fn cached(url: String) -> Self {
+        Self { url, cached: true }
+    }
+}
+
 /// 识别 GitHub 地址，拆成 (owner, repo, branch, path)。
+/// branch 为 None 表示用户只给了仓库主页，不知道默认分支是 main 还是 master。
 /// 支持：仓库主页、blob 链接、raw.githubusercontent.com 链接。
-fn parse_github(url: &str) -> Option<(String, String, String, String)> {
+fn parse_github(url: &str) -> Option<(String, String, Option<String>, String)> {
     let u = url.trim().trim_end_matches('/');
-    let rest = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")).unwrap_or(u);
+    let rest = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"))
+        .unwrap_or(u);
     let rest = rest.strip_prefix("www.").unwrap_or(rest);
     if let Some(r) = rest.strip_prefix("raw.githubusercontent.com/") {
         let mut it = r.splitn(4, '/');
@@ -96,8 +124,12 @@ fn parse_github(url: &str) -> Option<(String, String, String, String)> {
             return None;
         }
         let path = it.next().unwrap_or("manifest.json");
-        let path = if path.is_empty() { "manifest.json".to_string() } else { path.to_string() };
-        return Some((owner, repo, branch, path));
+        let path = if path.is_empty() {
+            "manifest.json".to_string()
+        } else {
+            path.to_string()
+        };
+        return Some((owner, repo, Some(branch), path));
     }
     if let Some(r) = rest.strip_prefix("github.com/") {
         let parts: Vec<&str> = r.split('/').filter(|x| !x.is_empty()).collect();
@@ -109,38 +141,54 @@ fn parse_github(url: &str) -> Option<(String, String, String, String)> {
         if parts.len() >= 5 && (parts[2] == "blob" || parts[2] == "raw") {
             let branch = parts[3].to_string();
             let path = parts[4..].join("/");
-            return Some((owner, repo, branch, path));
+            return Some((owner, repo, Some(branch), path));
         }
-        // 仓库主页：默认 main 分支的 manifest.json
-        return Some((owner, repo, "main".to_string(), "manifest.json".to_string()));
+        // 仓库主页：默认分支可能是 main 或 master，两个都放进候选
+        return Some((owner, repo, None, "manifest.json".to_string()));
     }
     None
+}
+
+fn github_candidates(owner: &str, repo: &str, branch: &str, path: &str) -> Vec<Candidate> {
+    let raw = format!("https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}");
+    vec![
+        Candidate::fresh(format!(
+            "https://api.github.com/repos/{owner}/{repo}/contents/{path}?ref={branch}"
+        )),
+        Candidate::fresh(raw.clone()),
+        Candidate::cached(format!(
+            "https://fastly.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}"
+        )),
+        Candidate::cached(format!(
+            "https://gcore.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}"
+        )),
+        Candidate::cached(format!(
+            "https://cdn.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}"
+        )),
+        Candidate::fresh(format!("https://gh-proxy.com/{raw}")),
+    ]
 }
 
 /// 把用户填的地址展开成一组候选拉取地址。
 /// 实测国内直连：raw.githubusercontent.com / cdn.jsdelivr.net 会被重置，
 /// api.github.com、fastly/gcore.jsdelivr.net、gh-proxy 一般能通；所以多路并发、谁先成功用谁。
 /// 非 GitHub 的普通地址（自建服务器 / 本地调试）原样返回。
-pub fn manifest_candidates(input: &str) -> Vec<String> {
+pub fn manifest_candidates(input: &str) -> Vec<Candidate> {
     let s = input.trim();
     if s.is_empty() {
         return Vec::new();
     }
     match parse_github(s) {
-        Some((owner, repo, branch, path)) => {
-            let raw = format!("https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}");
-            let mut v = vec![
-                format!("https://api.github.com/repos/{owner}/{repo}/contents/{path}?ref={branch}"),
-                raw.clone(),
-                format!("https://fastly.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}"),
-                format!("https://gcore.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}"),
-                format!("https://cdn.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}"),
-                format!("https://gh-proxy.com/{raw}"),
-            ];
-            v.dedup();
+        Some((owner, repo, Some(branch), path)) => github_candidates(&owner, &repo, &branch, &path),
+        Some((owner, repo, None, path)) => {
+            // 仓库主页：并发尝试 main 和 master，兼容用不同默认分支的仓库
+            let mut v = github_candidates(&owner, &repo, "main", &path);
+            v.extend(github_candidates(&owner, &repo, "master", &path));
+            let mut seen = std::collections::HashSet::new();
+            v.retain(|c| seen.insert(c.url.clone()));
             v
         }
-        None => vec![s.to_string()],
+        None => vec![Candidate::fresh(s.to_string())],
     }
 }
 
@@ -165,33 +213,129 @@ pub fn download(
         std::fs::create_dir_all(parent).map_err(|e| format!("建目录失败: {e}"))?;
     }
     let part = dest.with_extension("part");
-    let mut file = File::create(&part).map_err(|e| format!("建文件失败: {e}"))?;
-    let mut reader = resp.into_reader();
-    let mut buf = vec![0u8; 128 * 1024];
-    let mut got: u64 = 0;
-    let mut last_report: u64 = 0;
+    let result = (|| -> Result<u64, String> {
+        let mut file = File::create(&part).map_err(|e| format!("建文件失败: {e}"))?;
+        let mut reader = resp.into_reader();
+        let mut buf = vec![0u8; 128 * 1024];
+        let mut got: u64 = 0;
+        let mut last_report: u64 = 0;
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| format!("下载中断: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])
+                .map_err(|e| format!("写文件失败: {e}"))?;
+            got += n as u64;
+            // 每 256KB 左右上报一次，避免 UI 事件刷屏
+            if got - last_report >= 256 * 1024 {
+                last_report = got;
+                on_progress(got, total);
+            }
+        }
+        file.flush().map_err(|e| format!("写文件失败: {e}"))?;
+        drop(file);
+        on_progress(got, total);
+        if let Some(t) = total {
+            if got < t {
+                return Err(format!("下载不完整（{got}/{t} 字节）"));
+            }
+        }
+        std::fs::rename(&part, dest).map_err(|e| format!("重命名失败: {e}"))?;
+        Ok(got)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result
+}
+
+/// 计算文件的 SHA-256（小写十六进制），用于清单里填写了 sha256 时的完整性校验。
+pub fn sha256_file(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut f = File::open(path).map_err(|e| format!("打开文件失败: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 128 * 1024];
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("下载中断: {e}"))?;
+        let n = f.read(&mut buf).map_err(|e| format!("读取文件失败: {e}"))?;
         if n == 0 {
             break;
         }
-        file.write_all(&buf[..n]).map_err(|e| format!("写文件失败: {e}"))?;
-        got += n as u64;
-        // 每 256KB 或 100ms 左右上报一次，避免 UI 事件刷屏
-        if got - last_report >= 256 * 1024 {
-            last_report = got;
-            on_progress(got, total);
-        }
+        hasher.update(&buf[..n]);
     }
-    file.flush().ok();
-    drop(file);
-    on_progress(got, total);
-    if let Some(t) = total {
-        if got < t {
-            let _ = std::fs::remove_file(&part);
-            return Err(format!("下载不完整（{got}/{t} 字节）"));
-        }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn sha256_file_matches_known_vector() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let p = std::env::temp_dir().join(format!("qz-sha-{}-{nanos}.bin", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        let got = sha256_file(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(
+            got,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
-    std::fs::rename(&part, dest).map_err(|e| format!("重命名失败: {e}"))?;
-    Ok(got)
+
+    #[test]
+    fn repo_home_expands_to_both_main_and_master() {
+        let c = manifest_candidates("https://github.com/alice/my-store");
+        assert_eq!(c.len(), 12);
+        assert!(c.iter().any(|x| x.url.contains("ref=main") && !x.cached));
+        assert!(c.iter().any(|x| x.url.contains("ref=master") && !x.cached));
+        assert!(c.iter().any(|x| x
+            .url
+            .contains("raw.githubusercontent.com/alice/my-store/main/manifest.json")
+            && !x.cached));
+        assert!(c.iter().any(|x| x
+            .url
+            .contains("raw.githubusercontent.com/alice/my-store/master/manifest.json")
+            && !x.cached));
+        assert_eq!(c.iter().filter(|x| x.cached).count(), 6);
+    }
+
+    #[test]
+    fn blob_and_raw_links_keep_explicit_branch() {
+        let c =
+            manifest_candidates("https://github.com/alice/my-store/blob/dev/data/manifest.json");
+        assert_eq!(c.len(), 6);
+        assert!(c
+            .iter()
+            .all(|x| x.url.contains("/dev/") || x.url.contains("ref=dev")));
+        assert!(!c
+            .iter()
+            .any(|x| x.url.contains("/main/") || x.url.contains("/master/")));
+        let r = manifest_candidates(
+            "https://raw.githubusercontent.com/alice/my-store/main/manifest.json",
+        );
+        assert_eq!(r.len(), 6);
+        assert!(r
+            .iter()
+            .all(|x| x.url.contains("/main/") || x.url.contains("ref=main")));
+    }
+
+    #[test]
+    fn plain_url_is_returned_as_is() {
+        let c = manifest_candidates("https://example.com/my/manifest.json");
+        assert_eq!(
+            c,
+            vec![Candidate {
+                url: "https://example.com/my/manifest.json".into(),
+                cached: false
+            }]
+        );
+        assert!(manifest_candidates("   ").is_empty());
+    }
 }

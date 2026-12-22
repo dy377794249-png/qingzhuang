@@ -93,7 +93,7 @@ description: 维护「轻装（QingZhuang）」单仓库（客户端 + 软件清
 **第 5 步：把软件商店地址换成他自己的仓库**
 
 告诉他（把 `<他的用户名>` 换成第 1 步注册的名字，你可以直接帮他拼好这一整行发给他复制）：
-1. 在「轻装」窗口右上角点齿轮图标 **设置**。
+1. 在「轻装」窗口**左侧栏最下面**点 **设置**（不是右上角，界面上没有齿轮图标）。
 2. 找到最上面 **清单仓库** 下面的长输入框。
 3. 把框里原来的字全部删掉，输入（或粘贴）这一行：
    `https://github.com/<他的用户名>/qingzhuang`
@@ -297,16 +297,15 @@ schtasks /Create /F /SC DAILY /ST 09:00 /TN "轻装清单检查" /TR "cmd /c cd 
 2. 进入自己仓库的 **Actions** 页面，如果提示工作流未启用，点一下启用。
 3. 在 `apps/` 里删掉/改写不要的软件，按本手册任务 1 的规则加入自己的软件（可以用 `qz.py`，也可以把本文件交给任意 AI 让它改）。
 4. 本地改完运行 `python scripts/qz.py build` 提交推送；如果直接在 GitHub 网页改 `apps/*.json`，Actions 会自动重建 `manifest.json` 并提交。
-5. 打开「轻装.exe」→ 右上角齿轮「设置」→「清单仓库」填自己的仓库主页地址 `https://github.com/<你的账号>/<仓库名>` → 点「保存并拉取」。客户端会自动读取根目录的 `manifest.json`，软件中心整体变成自己的清单。
+5. 打开「轻装.exe」→ 左侧栏最下面「设置」→「清单仓库」填自己的仓库主页地址 `https://github.com/<你的账号>/<仓库名>` → 点「保存并拉取」。客户端会自动读取根目录的 `manifest.json`，软件中心整体变成自己的清单。
 6. 把自己仓库地址告诉使用者，让他们在设置里也填这个地址即可。
 
 **想让下载到的 EXE 默认就是自己的清单（可选的进阶做法）：**
 
 1. 在 GitHub 上 Fork 后修改 `qingzhuang/src/model.rs` 里的：
    - `DEFAULT_MANIFEST_URL` → 改成自己的仓库地址 `https://github.com/<你的账号>/<仓库名>`（不换默认地址也能用，只是首次打开后要手动在设置里换一次仓库）。
-   - 想改版本号显示可改 `VERSION`。
-2. 想改软件名/图标：改 `qingzhuang/assets/icon.ico`、窗口标题与界面文案（`ui.rs` / `main.rs` / `Cargo.toml` / `build.rs`）。
-3. 重新编译（需要 Rust 环境）：
+   - 想改软件名/图标/版本号：改 `qingzhuang/assets/icon.ico`、界面文案（`ui.rs` / `main.rs`），版本号只改 `qingzhuang/Cargo.toml` 的 `version`（窗口显示和 EXE 文件属性都会自动跟着变）。
+2. 重新编译（需要 Rust 环境）：
 
    ```bash
    cd qingzhuang
@@ -315,10 +314,10 @@ schtasks /Create /F /SC DAILY /ST 09:00 /TN "轻装清单检查" /TR "cmd /c cd 
    ```
 
    也可以直接用 GitHub Releases 里官方发布的 `QingZhuang.exe`，不改代码，只换设置里的仓库地址。
-4. 如果改了源码，可以自己建一个 GitHub Release 把新 EXE 发出去。
-5. 别人长期的仓库如果两个月没人动，GitHub 会自动暂停每日定时检查，去 Actions 页面点一下启用即可。
+3. 如果改了源码，可以自己建一个 GitHub Release 把新 EXE 发出去。
+4. 别人长期的仓库如果两个月没人动，GitHub 会自动暂停每日定时检查，去 Actions 页面点一下启用即可。
 
-> 说明：这个仓库的软件清单规则（`schema.md`）和 `qz.py` 校验是通用的，别的 AI Agent 拿到本文件后按上面步骤操作即可；对外再分发前请自行确认仓库许可证与原作者署名要求。
+> 说明：这个仓库采用 MIT 许可证，软件清单规则（`schema.md`）和 `qz.py` 校验是通用的，别的 AI Agent 拿到本文件后按上面步骤操作即可；对外再分发时保留原 MIT 许可证与版权声明即可。
 
 ## 客户端源码（一般维护清单不用动）
 
