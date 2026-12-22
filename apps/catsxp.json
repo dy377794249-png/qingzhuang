@@ -6,10 +6,7 @@
   "version": "160.6.12.4",
   "size": 164,
   "installer": "chromium",
-  "silentArgs": [
-    "--system-level",
-    "--do-not-launch-chrome"
-  ],
+  "silentArgs": [],
   "detect": {
     "keyName": "CatsxpSoftware Catsxp-Browser",
     "displayName": "Catsxp"
@@ -20,5 +17,5 @@
   ],
   "homepage": "https://www.catsxp.com/",
   "status": "verified",
-  "note": "官网下载地址是 data-url 编码（base64 后倒序并整体移一位），已解码为 CDN 直链；版本号在文件名里，换版本要改"
+  "note": "新版安装器为 CatsxpSoftware Update（Omaha 分支）：传旧的 Chromium 参数（--system-level/--do-not-launch-chrome）会报 0x80040C01，不传任何参数即可静默安装（装完自动打开浏览器）。官网下载地址是 data-url 编码（base64 后倒序并整体移一位），已解码为 CDN 直链；版本号在文件名里，换版本要改"
 }

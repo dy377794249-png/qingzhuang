@@ -21,23 +21,23 @@ use std::time::{Duration, Instant};
 const C_BG: Color32 = Color32::from_rgb(0xF3, 0xF4, 0xF8);
 const C_SIDEBAR: Color32 = Color32::from_rgb(0x17, 0x1A, 0x26);
 const C_SIDEBAR_HOVER: Color32 = Color32::from_rgb(0x24, 0x29, 0x3C);
-const C_ACCENT: Color32 = Color32::from_rgb(0x4F, 0x6B, 0xFF);
-const C_ACCENT_HOVER: Color32 = Color32::from_rgb(0x3F, 0x5A, 0xF0);
+const C_ACCENT: Color32 = Color32::from_rgb(0x3D, 0x55, 0xD9);
+const C_ACCENT_HOVER: Color32 = Color32::from_rgb(0x34, 0x48, 0xBC);
 const C_ACCENT_SOFT: Color32 = Color32::from_rgb(0xE9, 0xED, 0xFF);
 const C_CARD: Color32 = Color32::WHITE;
 const C_BORDER: Color32 = Color32::from_rgb(0xE3, 0xE6, 0xEE);
 const C_BORDER_HOVER: Color32 = Color32::from_rgb(0xB9, 0xC3, 0xEA);
 const C_TEXT: Color32 = Color32::from_rgb(0x1B, 0x1F, 0x2E);
-const C_MUTED: Color32 = Color32::from_rgb(0x79, 0x80, 0x96);
-const C_FAINT: Color32 = Color32::from_rgb(0xA8, 0xAE, 0xC0);
-const C_GREEN: Color32 = Color32::from_rgb(0x15, 0x9C, 0x4A);
+const C_MUTED: Color32 = Color32::from_rgb(0x5C, 0x63, 0x75);
+const C_FAINT: Color32 = Color32::from_rgb(0x66, 0x6D, 0x82);
+const C_GREEN: Color32 = Color32::from_rgb(0x0E, 0x7A, 0x3A);
 const C_GREEN_SOFT: Color32 = Color32::from_rgb(0xE6, 0xF6, 0xEC);
-const C_RED: Color32 = Color32::from_rgb(0xD6, 0x3A, 0x3A);
+const C_RED: Color32 = Color32::from_rgb(0xB3, 0x26, 0x1E);
 const C_RED_SOFT: Color32 = Color32::from_rgb(0xFD, 0xEC, 0xEC);
-const C_AMBER: Color32 = Color32::from_rgb(0xB0, 0x55, 0x0C);
+const C_AMBER: Color32 = Color32::from_rgb(0x9A, 0x4A, 0x0A);
 const C_AMBER_SOFT: Color32 = Color32::from_rgb(0xFE, 0xF3, 0xC7);
 const C_SIDEBAR_TEXT: Color32 = Color32::from_rgb(0xB6, 0xBC, 0xD0);
-const C_SIDEBAR_SUB: Color32 = Color32::from_rgb(0x6E, 0x76, 0x93);
+const C_SIDEBAR_SUB: Color32 = Color32::from_rgb(0x8A, 0x92, 0xAC);
 
 #[inline]
 fn sw(w: f32, c: Color32) -> Stroke {
@@ -81,7 +81,7 @@ fn icon_color(id: &str) -> Color32 {
 fn make_icon() -> egui::IconData {
     let n = 64u32;
     let mut rgba = vec![0u8; (n * n * 4) as usize];
-    let accent: [u8; 3] = [0x4F, 0x6B, 0xFF];
+    let accent: [u8; 3] = [0x3D, 0x55, 0xD9];
     for y in 0..n {
         for x in 0..n {
             let fx = x as f32 + 0.5;
@@ -132,6 +132,7 @@ pub fn run() {
     let mut shot: Option<String> = None;
     let mut shot_prompt: Option<String> = None;
     let mut shot_failure: Option<String> = None;
+    let mut shot_confirm: Option<String> = None;
     let mut start_tab = Tab::Apps;
     let mut start_settings = false;
     let args: Vec<String> = std::env::args().collect();
@@ -158,6 +159,10 @@ pub fn run() {
                 shot_failure = Some(args[i + 1].clone());
                 i += 1;
             }
+            "--shot-confirm" if i + 1 < args.len() => {
+                shot_confirm = Some(args[i + 1].clone());
+                i += 1;
+            }
             _ => {}
         }
         i += 1;
@@ -182,6 +187,7 @@ pub fn run() {
                 shot.clone(),
                 shot_prompt.clone(),
                 shot_failure.clone(),
+                shot_confirm.clone(),
             )))
         }),
     );
@@ -283,6 +289,8 @@ pub struct App {
     failures: HashMap<String, FailureUi>,
     /// 正在查看的失败详情对应的软件 id
     failure_view: Option<String>,
+    /// 等待确认卸载的软件 id（破坏性操作先确认）
+    confirm_uninstall: Option<String>,
     tx: Sender<Ev>,
     rx: Receiver<Ev>,
     toast: Option<Toast>,
@@ -312,6 +320,7 @@ impl App {
         shot: Option<String>,
         shot_prompt: Option<String>,
         shot_failure: Option<String>,
+        shot_confirm: Option<String>,
     ) -> Self {
         setup_fonts(&cc.egui_ctx);
         let mut style = (*cc.egui_ctx.style()).clone();
@@ -361,6 +370,7 @@ impl App {
             tasks: HashMap::new(),
             failures: HashMap::new(),
             failure_view: None,
+            confirm_uninstall: None,
             tx,
             rx,
             toast: None,
@@ -399,6 +409,11 @@ impl App {
                     },
                 );
                 app.failure_view = Some(id);
+            }
+        }
+        if let Some(id) = shot_confirm {
+            if app.items.iter().any(|i| i.id == id) {
+                app.confirm_uninstall = Some(id);
             }
         }
         app.rescan();
@@ -932,10 +947,30 @@ fn chip(ui: &mut Ui, label: &str, active: bool) -> Response {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
+        // 键盘可达性：Esc 逐层关闭当前浮层，Ctrl+F 聚焦搜索框
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.failure_view.is_some() {
+                self.failure_view = None;
+            } else if self.confirm_uninstall.is_some() {
+                self.confirm_uninstall = None;
+            } else if self.install_prompt.is_some() {
+                self.install_prompt = None;
+            } else if self.settings_open {
+                self.settings_open = false;
+            } else if self.toast.as_ref().map(|t| t.sticky).unwrap_or(false) {
+                self.toast = None;
+            }
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F))
+            && self.tab == Tab::Apps
+        {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("qz-search")));
+        }
         self.draw_sidebar(ctx);
         self.draw_main(ctx);
         self.draw_toast(ctx);
         self.draw_failure_dialog(ctx);
+        self.draw_confirm_uninstall(ctx);
         self.draw_install_prompt(ctx);
         self.draw_settings(ctx);
         self.handle_shot(ctx);
@@ -1037,7 +1072,7 @@ impl App {
                         );
                         ui.label(
                             RichText::new("装 机 管 家")
-                                .font(regular(10.0))
+                                .font(regular(11.0))
                                 .color(C_SIDEBAR_SUB),
                         );
                     });
@@ -1098,7 +1133,7 @@ impl App {
                             rect.min + Vec2::new(50.0, 32.0),
                             Align2::LEFT_TOP,
                             sub,
-                            regular(10.5),
+                            regular(11.0),
                             if active {
                                 Color32::from_rgb(0xDC, 0xE2, 0xFF)
                             } else {
@@ -1120,7 +1155,7 @@ impl App {
                         ui.add_space(20.0);
                         ui.label(
                             RichText::new(format!("v{VERSION} · {APP_NAME}"))
-                                .size(10.5)
+                                .size(11.0)
                                 .color(C_SIDEBAR_SUB),
                         );
                     });
@@ -1146,7 +1181,7 @@ impl App {
                             rect.max - Vec2::new(16.0, 12.5),
                             Align2::RIGHT_TOP,
                             "清单源 · 缓存",
-                            regular(10.5),
+                            regular(11.0),
                             C_SIDEBAR_SUB,
                         );
                         if resp.clicked() {
@@ -1161,7 +1196,7 @@ impl App {
                         ui.add_space(20.0);
                         ui.label(
                             RichText::new(format!("清单：{}", self.manifest_origin))
-                                .size(10.5)
+                                .size(11.0)
                                 .color(C_SIDEBAR_SUB),
                         );
                     });
@@ -1229,8 +1264,13 @@ impl App {
                 ui.add_space(4.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
+                        .id(egui::Id::new("qz-search"))
                         .frame(false)
-                        .hint_text(RichText::new("搜软件 / 厂商").color(C_FAINT).size(13.0))
+                        .hint_text(
+                            RichText::new("搜软件 / 厂商（Ctrl+F）")
+                                .color(C_FAINT)
+                                .size(13.0),
+                        )
                         .font(FontId::proportional(13.0))
                         .desired_width(inner.width() - 40.0),
                 );
@@ -1358,12 +1398,12 @@ impl App {
         } else {
             format!("{} · v{}", it.vendor, it.version)
         };
-        let sub = fit_text(&p, &sub, regular(11.5), max_text_w);
+        let sub = fit_text(&p, &sub, regular(12.0), max_text_w);
         p.text(
             egui::pos2(text_x, rect.min.y + 41.0),
             Align2::LEFT_TOP,
             sub,
-            regular(11.5),
+            regular(12.0),
             C_MUTED,
         );
 
@@ -1436,20 +1476,20 @@ impl App {
             let txt = fit_text(
                 &p,
                 &format!("已安装{ver}"),
-                regular(11.5),
-                rect.width() - 108.0,
+                regular(12.0),
+                rect.width() - 124.0,
             );
             p.text(
                 egui::pos2(rect.min.x + 30.0, bottom_y - 7.0),
                 Align2::LEFT_TOP,
                 txt,
-                regular(11.5),
+                regular(12.0),
                 C_GREEN,
             );
             // 卸载
             let b = Rect::from_min_size(
-                egui::pos2(rect.max.x - 62.0, bottom_y - 12.0),
-                Vec2::new(46.0, 26.0),
+                egui::pos2(rect.max.x - 74.0, bottom_y - 14.0),
+                Vec2::new(58.0, 30.0),
             );
             let resp = paint_button(
                 ui,
@@ -1458,7 +1498,7 @@ impl App {
                 Color32::from_rgb(0xF6, 0xF7, 0xFA),
                 C_RED_SOFT,
                 C_MUTED,
-                regular(11.5),
+                regular(12.0),
                 ("un", &it.id),
             );
             if resp.hovered() {
@@ -1466,12 +1506,12 @@ impl App {
                     b.center(),
                     Align2::CENTER_CENTER,
                     "卸载",
-                    regular(11.5),
+                    regular(12.0),
                     C_RED,
                 );
             }
             if resp.clicked() {
-                self.start_uninstall(it);
+                self.confirm_uninstall = Some(it.id.clone());
             }
             btn_rect = Some(b);
         } else if let Some(f) = &failed {
@@ -1485,19 +1525,19 @@ impl App {
             let txt = fit_text(
                 &p,
                 &format!("安装失败 · {short}"),
-                regular(11.5),
-                rect.width() - 106.0,
+                regular(12.0),
+                rect.width() - 122.0,
             );
             p.text(
                 egui::pos2(rect.min.x + 30.0, bottom_y - 7.0),
                 Align2::LEFT_TOP,
                 txt,
-                regular(11.5),
+                regular(12.0),
                 C_RED,
             );
             let b = Rect::from_min_size(
-                egui::pos2(rect.max.x - 62.0, bottom_y - 12.0),
-                Vec2::new(46.0, 26.0),
+                egui::pos2(rect.max.x - 74.0, bottom_y - 14.0),
+                Vec2::new(58.0, 30.0),
             );
             let resp = paint_button(
                 ui,
@@ -1506,7 +1546,7 @@ impl App {
                 C_RED_SOFT,
                 Color32::from_rgb(0xF8, 0xD7, 0xD7),
                 C_RED,
-                regular(11.5),
+                regular(12.0),
                 ("fail-view", &it.id),
             );
             if resp.clicked() {
@@ -1518,18 +1558,18 @@ impl App {
                 Some(s) => format!("未安装 · {}", fmt_mb(s)),
                 None => "未安装".to_string(),
             };
-            let txt = fit_text(&p, &meta, regular(11.5), rect.width() - 110.0);
+            let txt = fit_text(&p, &meta, regular(12.0), rect.width() - 120.0);
             p.text(
                 egui::pos2(rect.min.x + 16.0, bottom_y - 7.0),
                 Align2::LEFT_TOP,
                 txt,
-                regular(11.5),
+                regular(12.0),
                 C_MUTED,
             );
             // 安装
             let b = Rect::from_min_size(
-                egui::pos2(rect.max.x - 74.0, bottom_y - 14.0),
-                Vec2::new(58.0, 28.0),
+                egui::pos2(rect.max.x - 74.0, bottom_y - 15.0),
+                Vec2::new(58.0, 30.0),
             );
             let resp = paint_button(
                 ui,
@@ -1561,8 +1601,8 @@ impl App {
 
         // 勾选角标（右上角）
         let chk = Rect::from_center_size(
-            egui::pos2(rect.max.x - 24.0, rect.min.y + 24.0),
-            Vec2::new(20.0, 20.0),
+            egui::pos2(rect.max.x - 25.0, rect.min.y + 25.0),
+            Vec2::new(22.0, 22.0),
         );
         if selected {
             p.rect_filled(chk, Rounding::same(6.0), C_ACCENT);
@@ -1838,12 +1878,12 @@ impl App {
             bold_font(14.5),
             C_TEXT,
         );
-        let desc = fit_text(&p, &c.desc, regular(11.5), max_text_w);
+        let desc = fit_text(&p, &c.desc, regular(12.0), max_text_w);
         p.text(
             egui::pos2(text_x, rect.min.y + 40.0),
             Align2::LEFT_TOP,
             desc,
-            regular(11.5),
+            regular(12.0),
             C_MUTED,
         );
         // 分类小字
@@ -1851,7 +1891,7 @@ impl App {
             egui::pos2(text_x, rect.min.y + 62.0),
             Align2::LEFT_TOP,
             &c.category,
-            regular(10.5),
+            regular(11.0),
             C_FAINT,
         );
 
@@ -1865,7 +1905,7 @@ impl App {
         };
         let badge_w = ui
             .painter()
-            .layout_no_wrap(badge_text.to_string(), regular(10.5), badge_fg)
+            .layout_no_wrap(badge_text.to_string(), regular(11.0), badge_fg)
             .size()
             .x
             + 16.0;
@@ -1878,7 +1918,7 @@ impl App {
             badge_rect.center(),
             Align2::CENTER_CENTER,
             badge_text,
-            regular(10.5),
+            regular(11.0),
             badge_fg,
         );
 
@@ -1982,7 +2022,7 @@ impl App {
                                 } else {
                                     "点击关闭"
                                 })
-                                .font(regular(10.5))
+                                .font(regular(11.0))
                                 .color(Color32::from_rgb(0xE6, 0xC9, 0xC9)),
                             );
                         }
@@ -1996,6 +2036,87 @@ impl App {
                 self.failure_view = Some(id);
             }
             self.toast = None;
+        }
+    }
+
+    // ---- 卸载确认弹窗（破坏性操作先确认，不直接执行） -------------------------
+    fn draw_confirm_uninstall(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.confirm_uninstall.clone() else {
+            return;
+        };
+        let Some(it) = self.items.iter().find(|i| i.id == id).cloned() else {
+            self.confirm_uninstall = None;
+            return;
+        };
+        let mut open = true;
+        let mut do_confirm = false;
+        let mut do_cancel = false;
+        egui::Window::new(format!("卸载 · {}", it.name))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(420.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(C_CARD)
+                    .rounding(Rounding::same(16.0))
+                    .inner_margin(egui::Margin::same(22.0))
+                    .stroke(sw(1.0, C_BORDER)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(
+                    RichText::new("要卸载这个软件吗？")
+                        .font(bold_font(15.0))
+                        .color(C_TEXT),
+                );
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "将调用官方卸载程序，通常无法撤销；软件的个人数据可能一并删除。",
+                        )
+                        .font(regular(12.0))
+                        .color(C_MUTED),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(14.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 32.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if pill(
+                            ui,
+                            "取消",
+                            Color32::from_rgb(0xF1, 0xF2, 0xF6),
+                            Color32::from_rgb(0xE4, 0xE6, 0xEE),
+                            C_TEXT,
+                        )
+                        .clicked()
+                        {
+                            do_cancel = true;
+                        }
+                        if pill(
+                            ui,
+                            "卸载",
+                            C_RED,
+                            Color32::from_rgb(0x96, 0x1F, 0x18),
+                            Color32::WHITE,
+                        )
+                        .clicked()
+                        {
+                            do_confirm = true;
+                        }
+                    },
+                );
+            });
+        if do_confirm {
+            self.confirm_uninstall = None;
+            self.start_uninstall(&it);
+        } else if do_cancel || !open {
+            self.confirm_uninstall = None;
         }
     }
 
@@ -2058,7 +2179,7 @@ impl App {
                 ui.add(
                     egui::Label::new(
                         RichText::new("常见原因：该软件不支持静默安装参数、安装目录不可写、UAC 被取消，或被安全软件拦截。")
-                            .font(regular(11.5))
+                            .font(regular(12.0))
                             .color(C_MUTED),
                     )
                     .wrap(),
@@ -2171,19 +2292,22 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(format!("目录不可用：{e}"))
-                                    .font(regular(11.5))
+                                    .font(regular(12.0))
                                     .color(C_RED),
                             )
                             .wrap(),
                         );
                     }
                 }
-                if p.item.silent_args.is_empty() && p.item.installer != "portable" {
+                if p.item.silent_args.is_empty()
+                    && p.item.installer != "portable"
+                    && p.item.installer != "chromium"
+                {
                     ui.add_space(8.0);
                     ui.add(
                         egui::Label::new(
                             RichText::new("提示：这款软件不支持静默安装，会弹出官方安装向导；请在向导里完成安装，并可在向导中选择安装位置。")
-                                .font(regular(11.5))
+                                .font(regular(12.0))
                                 .color(C_MUTED),
                         )
                         .wrap(),
@@ -2195,10 +2319,10 @@ impl App {
                     } else {
                         "提示：MSI 安装包会尽量按这个目录安装，个别软件可能忽略。"
                     };
-                    ui.label(RichText::new(tip).font(regular(11.5)).color(C_AMBER));
+                    ui.label(RichText::new(tip).font(regular(12.0)).color(C_AMBER));
                 } else if p.item.installer == "portable" {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("提示：绿色版会直接放进这个文件夹；卸载时只删除程序文件，不会删除文件夹里的其他内容。").font(regular(11.5)).color(C_MUTED));
+                    ui.label(RichText::new("提示：绿色版会直接放进这个文件夹；卸载时只删除程序文件，不会删除文件夹里的其他内容。").font(regular(12.0)).color(C_MUTED));
                 }
                 ui.add_space(12.0);
                 // 固定 32 高，避免 with_layout 在自动高度的窗口里把剩余高度全撑开
@@ -2216,6 +2340,9 @@ impl App {
                 );
             });
 
+        if open && !do_start && !do_cancel && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            do_start = true;
+        }
         if do_pick {
             if let Some(d) = install::pick_folder("选择安装位置") {
                 p.dir = normalize_windows_path(&d);
@@ -2301,7 +2428,7 @@ impl App {
                 });
                 ui.add_space(6.0);
                 if !self.remote_status.is_empty() {
-                    ui.label(RichText::new(&self.remote_status).font(regular(11.5)).color(C_MUTED));
+                    ui.label(RichText::new(&self.remote_status).font(regular(12.0)).color(C_MUTED));
                 }
                 ui.add_space(14.0);
                 ui.separator();
@@ -2339,7 +2466,7 @@ impl App {
                 });
                 ui.add_space(6.0);
                 if !self.dir_status.is_empty() {
-                    ui.label(RichText::new(&self.dir_status).font(regular(11.5)).color(C_MUTED));
+                    ui.label(RichText::new(&self.dir_status).font(regular(12.0)).color(C_MUTED));
                 }
                 ui.add_space(14.0);
                 ui.separator();
@@ -2347,9 +2474,9 @@ impl App {
 
                 ui.label(RichText::new("存储位置").font(bold_font(15.0)).color(C_TEXT));
                 ui.add_space(4.0);
-                ui.label(RichText::new(format!("安装根目录：{}", self.paths.data_root.display())).font(regular(11.5)).color(C_MUTED));
-                ui.label(RichText::new(format!("下载缓存：{}", self.paths.cache().display())).font(regular(11.5)).color(C_MUTED));
-                ui.label(RichText::new(format!("配置与记录：{}", self.paths.root.display())).font(regular(11.5)).color(C_MUTED));
+                ui.label(RichText::new(format!("安装根目录：{}", self.paths.data_root.display())).font(regular(12.0)).color(C_MUTED));
+                ui.label(RichText::new(format!("下载缓存：{}", self.paths.cache().display())).font(regular(12.0)).color(C_MUTED));
+                ui.label(RichText::new(format!("配置与记录：{}", self.paths.root.display())).font(regular(12.0)).color(C_MUTED));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if pill(ui, "打开数据目录", Color32::from_rgb(0xF1, 0xF2, 0xF6), Color32::from_rgb(0xE4, 0xE6, 0xEE), C_TEXT).clicked() {
@@ -2365,7 +2492,7 @@ impl App {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{APP_NAME} v{VERSION}")).font(bold_font(13.5)).color(C_TEXT));
-                    ui.label(RichText::new("· Rust + egui · 官方原版安装包在线静默安装 · 微软官方组件恢复").font(regular(11.5)).color(C_MUTED));
+                    ui.label(RichText::new("· Rust + egui · 官方原版安装包在线静默安装 · 微软官方组件恢复").font(regular(12.0)).color(C_MUTED));
                 });
             });
 

@@ -192,12 +192,128 @@ pub fn manifest_candidates(input: &str) -> Vec<Candidate> {
     }
 }
 
+/// 并发下载连接数（大文件时使用）
+const RANGE_THREADS: usize = 12;
+/// 小于这个大小就不折腾分段了
+const RANGE_MIN_SIZE: u64 = 2 * 1024 * 1024;
+
+/// 解析 `Content-Range: bytes 0-0/164332080` 里的总大小
+fn parse_content_range_total(v: &str) -> Option<u64> {
+    let total = v.rsplit('/').next()?.trim();
+    total.parse::<u64>().ok()
+}
+
+/// 把文件按总大小切成若干段（每段长度相近），返回 (start, end) 闭区间列表
+fn plan_ranges(total: u64, max_threads: usize) -> Vec<(u64, u64)> {
+    if total == 0 || max_threads == 0 {
+        return Vec::new();
+    }
+    let threads = if total >= 32 * 1024 * 1024 {
+        max_threads
+    } else if total >= 8 * 1024 * 1024 {
+        max_threads.min(6)
+    } else {
+        2
+    };
+    let chunk = total.div_ceil(threads as u64).max(1);
+    let mut out = Vec::new();
+    let mut start = 0u64;
+    while start < total {
+        let end = (start + chunk - 1).min(total - 1);
+        out.push((start, end));
+        start = end + 1;
+    }
+    out
+}
+
+#[cfg(windows)]
+fn write_at(file: &File, buf: &[u8], off: u64) -> std::io::Result<usize> {
+    use std::os::windows::fs::FileExt;
+    file.seek_write(buf, off)
+}
+
+#[cfg(unix)]
+fn write_at(file: &File, buf: &[u8], off: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    file.write_at(buf, off)
+}
+
+/// 在指定偏移写入全部字节（并发分段下载时各线程写各自的区间）
+fn write_all_at(file: &File, mut buf: &[u8], mut off: u64) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        let n = write_at(file, buf, off)?;
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "write zero bytes",
+            ));
+        }
+        buf = &buf[n..];
+        off += n as u64;
+    }
+    Ok(())
+}
+
+/// 探测服务器是否支持 Range，支持时返回文件总大小
+fn probe_range(url: &str, referer: &str) -> Result<Option<u64>, String> {
+    let a = agent(url, 30);
+    let mut req = a.get(url).set("Accept", "*/*").set("Range", "bytes=0-0");
+    if !referer.is_empty() {
+        req = req.set("Referer", referer);
+    }
+    match req.call() {
+        Ok(resp) => {
+            if resp.status() != 206 {
+                return Ok(None);
+            }
+            let total = resp
+                .header("Content-Range")
+                .and_then(parse_content_range_total);
+            drop(resp);
+            Ok(total)
+        }
+        Err(_) => Ok(None),
+    }
+}
+
 /// 下载到 dest，边下边回调 (已下载字节, 总字节)。先写 .part 再改名，避免半截文件被当真。
+/// 大文件且服务器支持 Range 时自动多连接并发分段下载；否则回退单连接。
 pub fn download(
     url: &str,
     dest: &Path,
     referer: &str,
     mut on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<u64, String> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("建目录失败: {e}"))?;
+    }
+    // 先探测是否支持 Range（顺便拿到文件总大小）
+    let ranged_total = match probe_range(url, referer) {
+        Ok(Some(total)) if total >= RANGE_MIN_SIZE => Some(total),
+        _ => None,
+    };
+    if let Some(total) = ranged_total {
+        match download_ranged(url, dest, referer, total, &mut on_progress) {
+            Ok(n) => return Ok(n),
+            Err(e) => {
+                // 分段下载失败：清理半成品，回退单连接再试一次
+                let _ = std::fs::remove_file(dest.with_extension("part"));
+                return match download_single(url, dest, referer, &mut on_progress) {
+                    Ok(n) => Ok(n),
+                    Err(e2) => Err(format!("分段失败：{e}；单连接重试也失败：{e2}")),
+                };
+            }
+        }
+    }
+    download_single(url, dest, referer, &mut on_progress)
+}
+
+/// 单连接下载（流式写 .part）
+fn download_single(
+    url: &str,
+    dest: &Path,
+    referer: &str,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<u64, String> {
     let a = agent(url, 120);
     let mut req = a.get(url).set("Accept", "*/*");
@@ -209,14 +325,11 @@ pub fn download(
         .header("Content-Length")
         .and_then(|s| s.trim().parse::<u64>().ok());
 
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("建目录失败: {e}"))?;
-    }
     let part = dest.with_extension("part");
     let result = (|| -> Result<u64, String> {
         let mut file = File::create(&part).map_err(|e| format!("建文件失败: {e}"))?;
         let mut reader = resp.into_reader();
-        let mut buf = vec![0u8; 128 * 1024];
+        let mut buf = vec![0u8; 256 * 1024];
         let mut got: u64 = 0;
         let mut last_report: u64 = 0;
         loop {
@@ -250,6 +363,137 @@ pub fn download(
         let _ = std::fs::remove_file(&part);
     }
     result
+}
+
+/// 多连接并发分段下载（服务器已确认支持 Range）
+fn download_ranged(
+    url: &str,
+    dest: &Path,
+    referer: &str,
+    total: u64,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<u64, String> {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc};
+
+    let part = dest.with_extension("part");
+    let ranges = plan_ranges(total, RANGE_THREADS);
+    if ranges.is_empty() {
+        return Err("文件大小无效".into());
+    }
+    {
+        let f = File::create(&part).map_err(|e| format!("建文件失败: {e}"))?;
+        f.set_len(total)
+            .map_err(|e| format!("预分配文件失败: {e}"))?;
+    }
+    let got = Arc::new(AtomicU64::new(0));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+    let pending = ranges.len();
+    for (start, end) in ranges {
+        let tx = tx.clone();
+        let got = Arc::clone(&got);
+        let cancel = Arc::clone(&cancel);
+        let url = url.to_string();
+        let referer = referer.to_string();
+        let part = part.clone();
+        std::thread::spawn(move || {
+            let mut last_err = String::from("未知错误");
+            for attempt in 0..3u32 {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = tx.send(Err("已取消".into()));
+                    return;
+                }
+                let a = agent(&url, 120);
+                let mut req = a
+                    .get(&url)
+                    .set("Accept", "*/*")
+                    .set("Range", &format!("bytes={start}-{end}"));
+                if !referer.is_empty() {
+                    req = req.set("Referer", &referer);
+                }
+                let r = (|| -> Result<(), String> {
+                    let resp = req.call().map_err(|e| format!("{e}"))?;
+                    if resp.status() != 206 {
+                        return Err(format!("分段请求返回 HTTP {}", resp.status()));
+                    }
+                    let file = std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&part)
+                        .map_err(|e| format!("打开临时文件失败: {e}"))?;
+                    let mut reader = resp.into_reader();
+                    let mut buf = vec![0u8; 256 * 1024];
+                    let mut off = start;
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err("已取消".into());
+                        }
+                        let n = reader
+                            .read(&mut buf)
+                            .map_err(|e| format!("下载中断: {e}"))?;
+                        if n == 0 {
+                            break;
+                        }
+                        write_all_at(&file, &buf[..n], off)
+                            .map_err(|e| format!("写文件失败: {e}"))?;
+                        off += n as u64;
+                        got.fetch_add(n as u64, Ordering::Relaxed);
+                    }
+                    if off != end + 1 {
+                        return Err(format!(
+                            "分段不完整（{}/{} 字节）",
+                            off - start,
+                            end - start + 1
+                        ));
+                    }
+                    Ok(())
+                })();
+                match r {
+                    Ok(()) => {
+                        let _ = tx.send(Ok(()));
+                        return;
+                    }
+                    Err(e) => {
+                        last_err = e;
+                        if attempt < 2 {
+                            std::thread::sleep(Duration::from_millis(400));
+                        }
+                    }
+                }
+            }
+            cancel.store(true, Ordering::Relaxed);
+            let _ = tx.send(Err(last_err));
+        });
+    }
+    drop(tx);
+    let mut done = 0usize;
+    let mut first_err: Option<String> = None;
+    while done < pending {
+        match rx.recv_timeout(Duration::from_millis(120)) {
+            Ok(Ok(())) => done += 1,
+            Ok(Err(e)) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+                done += 1;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        on_progress(got.load(Ordering::Relaxed).min(total), Some(total));
+    }
+    if let Some(e) = first_err {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("分段下载失败：{e}"));
+    }
+    let written = got.load(Ordering::Relaxed);
+    if written < total {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("下载不完整（{written}/{total} 字节）"));
+    }
+    on_progress(total, Some(total));
+    std::fs::rename(&part, dest).map_err(|e| format!("重命名失败: {e}"))?;
+    Ok(total)
 }
 
 /// 计算文件的 SHA-256（小写十六进制），用于清单里填写了 sha256 时的完整性校验。
@@ -337,5 +581,29 @@ mod tests {
             }]
         );
         assert!(manifest_candidates("   ").is_empty());
+    }
+
+    #[test]
+    fn content_range_total_parses() {
+        assert_eq!(
+            parse_content_range_total("bytes 0-0/164332080"),
+            Some(164332080)
+        );
+        assert_eq!(parse_content_range_total("bytes 0-0/*"), None);
+        assert_eq!(parse_content_range_total("garbage"), None);
+    }
+
+    #[test]
+    fn plan_ranges_covers_whole_file_without_gaps() {
+        for total in [2u64 << 20, 8 << 20, 33 << 20, 164_332_080] {
+            let ranges = plan_ranges(total, 12);
+            assert!(!ranges.is_empty());
+            assert_eq!(ranges[0].0, 0);
+            assert_eq!(ranges.last().unwrap().1, total - 1);
+            for w in ranges.windows(2) {
+                assert_eq!(w[0].1 + 1, w[1].0, "段之间不能有空隙");
+            }
+        }
+        assert!(plan_ranges(0, 12).is_empty());
     }
 }

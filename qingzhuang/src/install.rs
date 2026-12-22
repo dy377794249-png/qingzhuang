@@ -458,7 +458,8 @@ fn install_one(
         "等待管理员授权，弹窗请点「是」",
     );
     let launch = launch_elevated_job(&job_path);
-    let interactive = it.silent_args.is_empty();
+    // chromium 安装器即使不传静默参数也会自己静默安装（例如猫眼），不要提示用户去找向导
+    let interactive = it.silent_args.is_empty() && it.installer != "chromium";
     progress(
         tx,
         &it.id,

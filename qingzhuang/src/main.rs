@@ -19,6 +19,19 @@ fn main() {
         run_selftest(&args[2]);
         return;
     }
+    // 隐藏的下载测速入口：--bench-download <url> <dest>（验证并行下载引擎）
+    if args.len() >= 4 && args[1] == "--bench-download" {
+        let t = std::time::Instant::now();
+        match net::download(&args[2], std::path::Path::new(&args[3]), "", |_, _| {}) {
+            Ok(n) => println!(
+                "ok {n} bytes in {:.2}s ({:.2} MB/s)",
+                t.elapsed().as_secs_f64(),
+                n as f64 / 1048576.0 / t.elapsed().as_secs_f64().max(0.001)
+            ),
+            Err(e) => eprintln!("failed: {e}"),
+        }
+        return;
+    }
     ui::run();
 }
 

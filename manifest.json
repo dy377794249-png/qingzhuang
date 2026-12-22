@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated": "2026-12-22",
+  "updated": "2026-12-23",
   "count": 21,
   "verified": 21,
   "note": "由 scripts/qz.py build 根据 apps/*.json 自动生成，请勿手改",
@@ -28,6 +28,104 @@
       "homepage": "https://pc.weixin.qq.com/",
       "status": "verified",
       "note": "官方固定包名，腾讯 CDN"
+    },
+    {
+      "id": "cc-switch",
+      "name": "CC-Switch",
+      "vendor": "farion1231",
+      "category": "AI 工具",
+      "version": "4.0.59",
+      "size": 22.4,
+      "installer": "msi",
+      "silentArgs": [
+        "/qn",
+        "/norestart"
+      ],
+      "dirArgs": [],
+      "detect": {
+        "keyName": "",
+        "displayName": "CC-Switch"
+      },
+      "url": "https://github.com/farion1231/cc-switch/releases/download/v4.0.59/CC-Switch-v4.0.59-Windows.msi",
+      "sha256": "",
+      "fileName": "",
+      "mirrors": [],
+      "homepage": "https://github.com/farion1231/cc-switch",
+      "status": "verified",
+      "note": "MSI，安装走 msiexec"
+    },
+    {
+      "id": "dsh-next",
+      "name": "DSH NEXT",
+      "vendor": "anywhere-labs",
+      "category": "AI 工具",
+      "version": "2.0.29",
+      "size": 359.5,
+      "installer": "nsis",
+      "silentArgs": [
+        "/S"
+      ],
+      "dirArgs": [],
+      "detect": {
+        "keyName": "4a513c97-f710-5eb4-97f6-b8e556e2c341",
+        "displayName": "DSH NEXT"
+      },
+      "url": "https://github.com/anywhere-labs/dsh-desktop/releases/download/v2.0.29-next/DSH-NEXT-2.0.29-next-x64-Setup.exe",
+      "sha256": "",
+      "fileName": "",
+      "mirrors": [],
+      "homepage": "https://github.com/anywhere-labs/dsh-desktop",
+      "status": "verified",
+      "note": "GitHub Releases，tag 带 -next 后缀"
+    },
+    {
+      "id": "workbuddy",
+      "name": "WorkBuddy",
+      "vendor": "腾讯",
+      "category": "AI 工具",
+      "version": "5.13.2",
+      "size": 447.6,
+      "installer": "nsis",
+      "silentArgs": [
+        "/S",
+        "/currentuser"
+      ],
+      "dirArgs": [],
+      "detect": {
+        "keyName": "BFD312E9-1019-4F57-9F44-F86246833B50",
+        "displayName": "WorkBuddy"
+      },
+      "url": "https://download.codebuddy.cn/workbuddy/saas/win32-x64-user/WorkBuddy-win32-x64-user-5.13.2.46730741-396a5079.exe",
+      "sha256": "",
+      "fileName": "",
+      "mirrors": [],
+      "homepage": "https://workbuddy.qq.com/",
+      "status": "verified",
+      "note": "来自 winget-pkgs 的 Tencent.WorkBuddy 5.13.2 清单（NSIS）；/currentuser 为当前用户安装，装到 Program Files 要换成 /allusers；包名带构建哈希"
+    },
+    {
+      "id": "zcode",
+      "name": "ZCode",
+      "vendor": "ZCode",
+      "category": "AI 工具",
+      "version": "4.2.1",
+      "size": 227.8,
+      "installer": "nsis",
+      "silentArgs": [
+        "/S"
+      ],
+      "dirArgs": [],
+      "detect": {
+        "keyName": "",
+        "displayName": "ZCode"
+      },
+      "url": "https://cdn-zcode.z.ai/zcode/electron/releases/4.2.1/windows-x64/ZCode-4.2.1-win-x64.exe",
+      "sha256": "",
+      "fileName": "",
+      "mirrors": [],
+      "homepage": "https://zcode.z.ai/cn",
+      "status": "verified",
+      "note": "官网首页 HTML 直接列了各版本直链，取最新 4.2.1（NSIS，227.8MB）；路径带版本号，换版本要改"
     },
     {
       "id": "doubao",
@@ -196,31 +294,6 @@
       "note": "GitHub Releases，跟 tag 走"
     },
     {
-      "id": "workbuddy",
-      "name": "WorkBuddy",
-      "vendor": "腾讯",
-      "category": "办公学习",
-      "version": "5.13.2",
-      "size": 447.6,
-      "installer": "nsis",
-      "silentArgs": [
-        "/S",
-        "/currentuser"
-      ],
-      "dirArgs": [],
-      "detect": {
-        "keyName": "BFD312E9-1019-4F57-9F44-F86246833B50",
-        "displayName": "WorkBuddy"
-      },
-      "url": "https://download.codebuddy.cn/workbuddy/saas/win32-x64-user/WorkBuddy-win32-x64-user-5.13.2.46730741-396a5079.exe",
-      "sha256": "",
-      "fileName": "",
-      "mirrors": [],
-      "homepage": "https://workbuddy.qq.com/",
-      "status": "verified",
-      "note": "来自 winget-pkgs 的 Tencent.WorkBuddy 5.13.2 清单（NSIS）；/currentuser 为当前用户安装，装到 Program Files 要换成 /allusers；包名带构建哈希"
-    },
-    {
       "id": "wps",
       "name": "WPS Office",
       "vendor": "金山办公",
@@ -376,10 +449,7 @@
       "version": "160.6.12.4",
       "size": 164,
       "installer": "chromium",
-      "silentArgs": [
-        "--system-level",
-        "--do-not-launch-chrome"
-      ],
+      "silentArgs": [],
       "dirArgs": [],
       "detect": {
         "keyName": "CatsxpSoftware Catsxp-Browser",
@@ -393,7 +463,7 @@
       ],
       "homepage": "https://www.catsxp.com/",
       "status": "verified",
-      "note": "官网下载地址是 data-url 编码（base64 后倒序并整体移一位），已解码为 CDN 直链；版本号在文件名里，换版本要改"
+      "note": "新版安装器为 CatsxpSoftware Update（Omaha 分支）：传旧的 Chromium 参数（--system-level/--do-not-launch-chrome）会报 0x80040C01，不传任何参数即可静默安装（装完自动打开浏览器）。官网下载地址是 data-url 编码（base64 后倒序并整体移一位），已解码为 CDN 直链；版本号在文件名里，换版本要改"
     },
     {
       "id": "snow-shot",
@@ -442,79 +512,6 @@
       "homepage": "https://pic.ghxi.com/zh/download",
       "status": "verified",
       "note": "安装器不支持静默安装（/S 会空跑退出 0 而不安装），silentArgs 留空走官方安装向导，向导内可自行选择安装目录（默认 C:\\Program Files\\GuoheView）；安装器还会校验自身文件名，用 fileName 指定原名按原样保存。官网接口 302 到 rf_*.exe（文件 id 269）；id 随版本变"
-    },
-    {
-      "id": "cc-switch",
-      "name": "CC-Switch",
-      "vendor": "farion1231",
-      "category": "开发工具",
-      "version": "4.0.59",
-      "size": 22.4,
-      "installer": "msi",
-      "silentArgs": [
-        "/qn",
-        "/norestart"
-      ],
-      "dirArgs": [],
-      "detect": {
-        "keyName": "",
-        "displayName": "CC-Switch"
-      },
-      "url": "https://github.com/farion1231/cc-switch/releases/download/v4.0.59/CC-Switch-v4.0.59-Windows.msi",
-      "sha256": "",
-      "fileName": "",
-      "mirrors": [],
-      "homepage": "https://github.com/farion1231/cc-switch",
-      "status": "verified",
-      "note": "MSI，安装走 msiexec"
-    },
-    {
-      "id": "dsh-next",
-      "name": "DSH NEXT",
-      "vendor": "anywhere-labs",
-      "category": "开发工具",
-      "version": "2.0.29",
-      "size": 359.5,
-      "installer": "nsis",
-      "silentArgs": [
-        "/S"
-      ],
-      "dirArgs": [],
-      "detect": {
-        "keyName": "4a513c97-f710-5eb4-97f6-b8e556e2c341",
-        "displayName": "DSH NEXT"
-      },
-      "url": "https://github.com/anywhere-labs/dsh-desktop/releases/download/v2.0.29-next/DSH-NEXT-2.0.29-next-x64-Setup.exe",
-      "sha256": "",
-      "fileName": "",
-      "mirrors": [],
-      "homepage": "https://github.com/anywhere-labs/dsh-desktop",
-      "status": "verified",
-      "note": "GitHub Releases，tag 带 -next 后缀"
-    },
-    {
-      "id": "zcode",
-      "name": "ZCode",
-      "vendor": "ZCode",
-      "category": "开发工具",
-      "version": "4.2.1",
-      "size": 227.8,
-      "installer": "nsis",
-      "silentArgs": [
-        "/S"
-      ],
-      "dirArgs": [],
-      "detect": {
-        "keyName": "",
-        "displayName": "ZCode"
-      },
-      "url": "https://cdn-zcode.z.ai/zcode/electron/releases/4.2.1/windows-x64/ZCode-4.2.1-win-x64.exe",
-      "sha256": "",
-      "fileName": "",
-      "mirrors": [],
-      "homepage": "https://zcode.z.ai/cn",
-      "status": "verified",
-      "note": "官网首页 HTML 直接列了各版本直链，取最新 4.2.1（NSIS，227.8MB）；路径带版本号，换版本要改"
     }
   ]
 }

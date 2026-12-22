@@ -2,7 +2,7 @@
   "id": "workbuddy",
   "name": "WorkBuddy",
   "vendor": "腾讯",
-  "category": "办公学习",
+  "category": "AI 工具",
   "version": "5.13.2",
   "size": 447.6,
   "installer": "nsis",
