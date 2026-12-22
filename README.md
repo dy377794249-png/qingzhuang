@@ -157,6 +157,7 @@ qingzhuang/                    # 单仓库根目录
 - v2 远端清单拉取（`api.github.com` 约 1.1 s，优先于 CDN 缓存源），软件中心 21 款按新分类顺序展示。
 - 组件扫描 89 个 Appx 包族，26 项状态（已安装 14 / 可恢复 5 / 可选功能与修复工具 7）正确。
 - v0.2.1：合并后的单仓库 `qz.py build --check` 通过；客户端默认地址指向本仓库，自检确认远端清单通过 `api.github.com` 拉到。
+- v0.2.2：`python scripts/test_qz.py` 8 项通过；GitHub Actions 的 Windows Rust 作业全部通过——`cargo fmt --check`、20 项单元测试（便携版只删自身 exe / 保留共享目录兄弟文件 / 拒绝覆盖同名无关文件 / 升级替换、SHA-256 校验、缓存隔离与清理、空清单解析、GitHub `main`/`master` 与 jsDelivr 候选等）、`cargo clippy --all-targets -- -D warnings`、`cargo build --release`；Linux 交叉 `cargo check --all-targets` 同样通过，构建产物 3.8 MB 并在 Actions 产物中提供下载。
 
 ## 已知边界
 - UAC 授权无法绕过；个别国产安装器即使带静默参数仍可能弹出自身界面。

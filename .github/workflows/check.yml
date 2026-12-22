@@ -91,3 +91,10 @@ jobs:
 
       - name: Rust Release 构建
         run: cargo build --release
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: QingZhuang-windows-x64
+          path: qingzhuang/target/release/qingzhuang.exe
+          if-no-files-found: error
