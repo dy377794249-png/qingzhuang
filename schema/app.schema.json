@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dy377794249-png/qingzhuang/schema/app.schema.json",
+  "title": "轻装软件条目（apps/<id>.json）",
+  "description": "仓库 apps/ 目录下每个软件一个 JSON 文件；文件名必须等于 id.json。改完运行 python scripts/qz.py build 生成 manifest.json。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "category", "installer", "url", "status"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,39}$",
+      "description": "唯一标识：小写字母、数字、短横线，2~40 位；必须与文件名一致"
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 40, "description": "客户端显示的名称" },
+    "vendor": { "type": "string", "description": "厂商 / 作者，可空" },
+    "category": {
+      "type": "string",
+      "enum": ["沟通社交", "AI 工具", "系统工具", "办公学习", "游戏", "网络工具", "图像影音", "开发工具"],
+      "description": "固定 8 个分类之一"
+    },
+    "version": { "type": "string", "description": "展示用版本号，如 1.2.3 或 最新版，可空" },
+    "size": { "type": "number", "exclusiveMinimum": 0, "maximum": 100000, "description": "安装包大约多少 MB，可留空" },
+    "installer": {
+      "type": "string",
+      "enum": ["nsis", "inno", "msi", "chromium", "custom", "portable"],
+      "description": "安装器类型：决定静默安装和指定安装目录的参数怎么拼；portable 是绿色单文件"
+    },
+    "silentArgs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "静默安装参数，原样传给安装器。msi 由客户端自动在前面加 /i <文件>；portable 不需要"
+    },
+    "dirArgs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "可选。自定义「把安装目录传给安装器」的参数模板，{dir} 代表安装目录。不写时按 installer 自动：nsis→/D={dir}，inno→/DIR=\"{dir}\"，msi→INSTALLDIR=\"{dir}\"，chromium/custom→不传；portable 直接放进目录"
+    },
+    "detect": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "判断是否已安装：扫描注册表卸载项",
+      "properties": {
+        "keyName": { "type": "string", "description": "卸载项键名（精确匹配），可空" },
+        "displayName": { "type": "string", "description": "卸载项显示名关键字（包含匹配），可空" }
+      }
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^https?://",
+      "description": "官方原版安装包直链；GitHub 项目推荐用 releases/latest/download/<文件名> 永久直链"
+    },
+    "mirrors": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^https?://" },
+      "description": "备用下载地址，主地址失败时客户端依次重试，可空"
+    },
+    "homepage": { "type": "string", "description": "软件主页 / 下载页，可空" },
+    "status": {
+      "type": "string",
+      "enum": ["verified", "draft", "broken", "archived"],
+      "description": "verified=上架显示；draft=草稿；broken=链接失效暂不显示；archived=已下架。非 verified 的条目不会出现在客户端"
+    },
+    "note": { "type": "string", "description": "备注（下载说明、静默参数来源等），可空" }
+  }
+}

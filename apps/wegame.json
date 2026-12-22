@@ -1,0 +1,20 @@
+{
+  "id": "wegame",
+  "name": "WeGame",
+  "vendor": "腾讯",
+  "category": "游戏",
+  "version": "7.06.27.1446",
+  "size": 6.9,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S"
+  ],
+  "detect": {
+    "keyName": "WeGame",
+    "displayName": "WeGame"
+  },
+  "url": "https://dldir1.qq.com/tgc/wegame/miniloader/WeGameMiniLoader.std.7.06.27.1446.exe",
+  "homepage": "https://www.wegame.com.cn/",
+  "status": "verified",
+  "note": "官网首页「下载客户端」的 MiniLoader（NSIS，6.9MB），装完由它拉完整客户端；版本号在文件名里，换版本要改"
+}

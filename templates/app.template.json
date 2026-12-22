@@ -1,0 +1,20 @@
+{
+  "id": "example-app",
+  "name": "示例软件",
+  "vendor": "厂商名",
+  "category": "系统工具",
+  "version": "1.0.0",
+  "size": 50,
+  "installer": "nsis",
+  "silentArgs": ["/S"],
+  "dirArgs": [],
+  "detect": {
+    "keyName": "ExampleApp",
+    "displayName": "示例软件"
+  },
+  "url": "https://example.com/ExampleSetup.exe",
+  "mirrors": [],
+  "homepage": "https://example.com/",
+  "status": "draft",
+  "note": "复制到 apps/<id>.json 后修改；status 改成 verified 才会在客户端显示"
+}

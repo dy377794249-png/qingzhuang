@@ -1,0 +1,21 @@
+{
+  "id": "egolite",
+  "name": "ego lite",
+  "vendor": "Citro Labs",
+  "category": "网络工具",
+  "version": "0.6.5.39",
+  "size": 18.4,
+  "installer": "chromium",
+  "silentArgs": [
+    "--system-level",
+    "--do-not-launch-chrome"
+  ],
+  "detect": {
+    "keyName": "Citro Labs ego lite",
+    "displayName": "ego (lite)"
+  },
+  "url": "https://cdn.ego.app/setup/windows/x64/egoliteSetup.exe",
+  "homepage": "https://lite.ego.app/download",
+  "status": "verified",
+  "note": "官网「Download for Windows (beta)」按钮指向 cdn.ego.app 固定包名；卸载命令是 setup.exe --ego-lite --system-level，属 Chromium 系安装器，静默参数按 Chromium 族填，待实测"
+}

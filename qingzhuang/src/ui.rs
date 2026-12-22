@@ -1446,7 +1446,7 @@ impl App {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.url_edit)
                                 .frame(false)
-                                .hint_text(RichText::new("https://github.com/<你>/qingzhuang-manifest").color(C_FAINT).size(12.5))
+                                .hint_text(RichText::new("https://github.com/<你>/<仓库名>").color(C_FAINT).size(12.5))
                                 .font(FontId::proportional(12.5))
                                 .desired_width(f32::INFINITY),
                         );

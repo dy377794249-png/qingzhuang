@@ -1,0 +1,24 @@
+{
+  "id": "catsxp",
+  "name": "猫眼浏览器",
+  "vendor": "Catsxp",
+  "category": "网络工具",
+  "version": "160.6.12.4",
+  "size": 164,
+  "installer": "chromium",
+  "silentArgs": [
+    "--system-level",
+    "--do-not-launch-chrome"
+  ],
+  "detect": {
+    "keyName": "CatsxpSoftware Catsxp-Browser",
+    "displayName": "Catsxp"
+  },
+  "url": "https://b2.catsxp.com/catsxp_install/win_x64/CatsxpBrowserStandaloneSetup_160_6_12_4.exe",
+  "mirrors": [
+    "https://r2.catsxp.com/catsxp_install/win_x64/CatsxpBrowserStandaloneSetup_160_6_12_4.exe"
+  ],
+  "homepage": "https://www.catsxp.com/",
+  "status": "verified",
+  "note": "官网下载地址是 data-url 编码（base64 后倒序并整体移一位），已解码为 CDN 直链；版本号在文件名里，换版本要改"
+}

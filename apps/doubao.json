@@ -1,0 +1,20 @@
+{
+  "id": "doubao",
+  "name": "豆包",
+  "vendor": "字节跳动",
+  "category": "AI 工具",
+  "version": "2.40.20",
+  "size": 831.8,
+  "installer": "custom",
+  "silentArgs": [
+    "--command=quiet_install"
+  ],
+  "detect": {
+    "keyName": "Doubao",
+    "displayName": "豆包"
+  },
+  "url": "https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao_pc/2.40.20/Doubao_installer_2.40.20.exe",
+  "homepage": "https://www.doubao.com/download",
+  "status": "verified",
+  "note": "官网是自绘安装器（非 NSIS/Inno），静默开关取自 winget 清单：--command=quiet_install；直链按版本号拼出（doubao_pc/<版本>/Doubao_installer_<版本>.exe），实测 200、831.8MB，换版本要改文件名"
+}

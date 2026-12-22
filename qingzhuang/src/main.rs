@@ -88,7 +88,7 @@ fn run_selftest(report: &str) {
     }
     let _ = writeln!(out, "manifest candidates(default): {}", net::manifest_candidates(model::DEFAULT_MANIFEST_URL).len());
     let t2 = Instant::now();
-    match net::get_text("https://api.github.com/repos/dy377794249-png/qingzhuang-manifest/contents/manifest.json") {
+    match net::get_text("https://api.github.com/repos/dy377794249-png/qingzhuang/contents/manifest.json") {
         Ok(t) => {
             let _ = writeln!(out, "remote manifest via api ok: {} bytes in {:?}", t.len(), t2.elapsed());
         }

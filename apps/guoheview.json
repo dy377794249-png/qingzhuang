@@ -1,0 +1,20 @@
+{
+  "id": "guoheview",
+  "name": "果核看图",
+  "vendor": "果核剥壳",
+  "category": "图像影音",
+  "version": "3.6.0",
+  "size": 8.1,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S"
+  ],
+  "detect": {
+    "keyName": "GuoheView",
+    "displayName": "GuoheView"
+  },
+  "url": "https://rj.lovestu.com/api/v1/release-files/269/download",
+  "homepage": "https://pic.ghxi.com/zh/download",
+  "status": "verified",
+  "note": "官网下载接口 rj.lovestu.com/download/gh_view 返回的稳定版（文件 id 269，原文件名 GuoHeView_v3.6.0.141-安装包.exe，NSIS 8.1MB）；id 随版本变"
+}

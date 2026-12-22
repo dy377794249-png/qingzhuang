@@ -1,0 +1,23 @@
+{
+  "id": "steam",
+  "name": "Steam",
+  "vendor": "Valve",
+  "category": "游戏",
+  "version": "2.10.91.91",
+  "size": 2.3,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S"
+  ],
+  "detect": {
+    "keyName": "Steam",
+    "displayName": "Steam"
+  },
+  "url": "https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe",
+  "mirrors": [
+    "https://media.steampowered.com/client/installer/SteamSetup.exe"
+  ],
+  "homepage": "https://store.steampowered.com/",
+  "status": "verified",
+  "note": "官方固定包名，装完是引导器，首启会自更新"
+}

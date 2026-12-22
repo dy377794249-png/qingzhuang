@@ -1,0 +1,20 @@
+{
+  "id": "huorong",
+  "name": "火绒安全软件",
+  "vendor": "北京火绒",
+  "category": "系统工具",
+  "version": "6.0.13.4",
+  "size": 68.8,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S"
+  ],
+  "detect": {
+    "keyName": "HuorongSysdiag",
+    "displayName": "火绒安全软件"
+  },
+  "url": "https://down5.huorong.cn/sysdiag-all-x64-6.0.13.4-2026.12.13.1.exe",
+  "homepage": "https://www.huorong.cn/",
+  "status": "verified",
+  "note": "版本化直链，发新版本要改文件名"
+}

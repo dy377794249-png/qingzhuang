@@ -7,7 +7,9 @@ qingzhuang/target/
 *.part
 *.bmp
 
-# 编辑器 / 系统杂项
+# Python / 编辑器 / 系统杂项
+__pycache__/
+*.pyc
 .DS_Store
 Thumbs.db
 .idea/

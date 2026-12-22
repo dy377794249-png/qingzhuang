@@ -1,0 +1,20 @@
+{
+  "id": "wechat",
+  "name": "微信",
+  "vendor": "腾讯",
+  "category": "沟通社交",
+  "version": "4.2.1",
+  "size": 270,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S"
+  ],
+  "detect": {
+    "keyName": "Weixin",
+    "displayName": "微信"
+  },
+  "url": "https://dldir1.qq.com/weixin/Windows/WeChatSetup.exe",
+  "homepage": "https://pc.weixin.qq.com/",
+  "status": "verified",
+  "note": "官方固定包名，腾讯 CDN"
+}

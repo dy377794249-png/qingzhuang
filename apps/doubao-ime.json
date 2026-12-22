@@ -1,0 +1,23 @@
+{
+  "id": "doubao-ime",
+  "name": "豆包输入法",
+  "vendor": "字节跳动",
+  "category": "系统工具",
+  "version": "1.2.0",
+  "size": 309.4,
+  "installer": "inno",
+  "silentArgs": [
+    "/VERYSILENT",
+    "/SUPPRESSMSGBOXES",
+    "/NORESTART",
+    "/SP-"
+  ],
+  "detect": {
+    "keyName": "{D9B2B61B-E2A4-473A-9BE5-4081E2FBA1C4}_is1",
+    "displayName": "豆包输入法"
+  },
+  "url": "https://lf-wave.doubaocdn.com/obj/doubao-ime/app/windows/DoubaoIME_Installer_1.2.0.15_release.exe",
+  "homepage": "https://shurufa.doubao.com/pc",
+  "status": "verified",
+  "note": "官网接口 shurufa.doubao.com/api/v1/app/download_url?platform=windows 返回的地址；文件名带构建号 1.2.0.15；安装器为 Inno Setup"
+}

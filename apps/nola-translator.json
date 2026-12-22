@@ -1,0 +1,20 @@
+{
+  "id": "nola-translator",
+  "name": "Nola Translator",
+  "vendor": "CerealAxis",
+  "category": "办公学习",
+  "version": "1.3.1",
+  "size": 314.4,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S"
+  ],
+  "detect": {
+    "keyName": "",
+    "displayName": "Nola"
+  },
+  "url": "https://github.com/CerealAxis/Nola-Translator/releases/download/v1.3.1/Nola-Translator-1.3.1-Windows-x64-Setup.exe",
+  "homepage": "https://github.com/CerealAxis/Nola-Translator",
+  "status": "verified",
+  "note": "GitHub Releases，跟 tag 走"
+}

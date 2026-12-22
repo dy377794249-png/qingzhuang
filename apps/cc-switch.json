@@ -1,0 +1,21 @@
+{
+  "id": "cc-switch",
+  "name": "CC-Switch",
+  "vendor": "farion1231",
+  "category": "开发工具",
+  "version": "4.0.59",
+  "size": 22.4,
+  "installer": "msi",
+  "silentArgs": [
+    "/qn",
+    "/norestart"
+  ],
+  "detect": {
+    "keyName": "",
+    "displayName": "CC-Switch"
+  },
+  "url": "https://github.com/farion1231/cc-switch/releases/download/v4.0.59/CC-Switch-v4.0.59-Windows.msi",
+  "homepage": "https://github.com/farion1231/cc-switch",
+  "status": "verified",
+  "note": "MSI，安装走 msiexec"
+}

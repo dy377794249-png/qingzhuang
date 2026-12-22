@@ -1,0 +1,21 @@
+{
+  "id": "workbuddy",
+  "name": "WorkBuddy",
+  "vendor": "腾讯",
+  "category": "办公学习",
+  "version": "5.13.2",
+  "size": 447.6,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S",
+    "/currentuser"
+  ],
+  "detect": {
+    "keyName": "BFD312E9-1019-4F57-9F44-F86246833B50",
+    "displayName": "WorkBuddy"
+  },
+  "url": "https://download.codebuddy.cn/workbuddy/saas/win32-x64-user/WorkBuddy-win32-x64-user-5.13.2.46730741-396a5079.exe",
+  "homepage": "https://workbuddy.qq.com/",
+  "status": "verified",
+  "note": "来自 winget-pkgs 的 Tencent.WorkBuddy 5.13.2 清单（NSIS）；/currentuser 为当前用户安装，装到 Program Files 要换成 /allusers；包名带构建哈希"
+}

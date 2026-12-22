@@ -1,0 +1,17 @@
+{
+  "id": "leigod",
+  "name": "雷神加速器",
+  "vendor": "雷神科技",
+  "category": "游戏",
+  "version": "11.3.2.9",
+  "size": 142,
+  "installer": "custom",
+  "detect": {
+    "keyName": "{02FA43E9-DF15-4B93-8491-20BACB83DFD0}_is1",
+    "displayName": "雷神加速器"
+  },
+  "url": "https://update.leigod.com/soft/channel/LeiGodSetup_guanwang_hd2.exe",
+  "homepage": "https://www.leigod.com/",
+  "status": "verified",
+  "note": "官网渠道稳定包名，版本随官网更新；静默参数待实测"
+}

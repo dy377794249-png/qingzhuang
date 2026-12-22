@@ -1,0 +1,17 @@
+{
+  "id": "oppo-connect",
+  "name": "OPPO 互联",
+  "vendor": "OPPO",
+  "category": "系统工具",
+  "version": "17.100.15",
+  "size": 374.0,
+  "installer": "custom",
+  "detect": {
+    "keyName": "O+Connect",
+    "displayName": "OPPO 互联"
+  },
+  "url": "https://pc-assistant-cn.allawnfs.com/uploads/web/exe/2026/12/12/14/28/04/OppoConnectSetup_17.100.15_domestic_261211201925_6f5af06.exe",
+  "homepage": "https://connect.oppo.com/",
+  "status": "verified",
+  "note": "官网接口 /api/v2/updatePackage/queryUrl 返回（请求要带 sign/ts/appId 签名头）；下载要带浏览器 UA + Referer，否则 403。Qt 自绘安装器，静默开关没确认，先走交互式安装"
+}

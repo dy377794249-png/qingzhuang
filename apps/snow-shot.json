@@ -1,0 +1,23 @@
+{
+  "id": "snow-shot",
+  "name": "Snow Shot",
+  "vendor": "Snow Apps",
+  "category": "图像影音",
+  "version": "1.9.2",
+  "size": 60.4,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S"
+  ],
+  "detect": {
+    "keyName": "SnowShot",
+    "displayName": "Snow Shot"
+  },
+  "url": "https://github.com/mg-chao/snow-shot/releases/download/v1.9.2_snow-shot/snow-shot-1.9.2-windows-x64-offline.exe",
+  "mirrors": [
+    "https://github.com/mg-chao/snow-shot/releases/download/v1.9.2_snow-shot/snow-shot-1.9.2-windows-x64-online.exe"
+  ],
+  "homepage": "https://github.com/mg-chao/snow-shot",
+  "status": "verified",
+  "note": "取 offline 版（自带模型）；online 版 25MB 首次运行要联网下载组件"
+}

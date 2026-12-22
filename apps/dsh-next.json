@@ -1,0 +1,20 @@
+{
+  "id": "dsh-next",
+  "name": "DSH NEXT",
+  "vendor": "anywhere-labs",
+  "category": "开发工具",
+  "version": "2.0.29",
+  "size": 359.5,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S"
+  ],
+  "detect": {
+    "keyName": "4a513c97-f710-5eb4-97f6-b8e556e2c341",
+    "displayName": "DSH NEXT"
+  },
+  "url": "https://github.com/anywhere-labs/dsh-desktop/releases/download/v2.0.29-next/DSH-NEXT-2.0.29-next-x64-Setup.exe",
+  "homepage": "https://github.com/anywhere-labs/dsh-desktop",
+  "status": "verified",
+  "note": "GitHub Releases，tag 带 -next 后缀"
+}

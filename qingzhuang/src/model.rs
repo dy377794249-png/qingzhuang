@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 pub const APP_NAME: &str = "轻装";
 pub const APP_TITLE: &str = "轻装 · 软件管家";
-pub const VERSION: &str = "0.2.0";
+pub const VERSION: &str = "0.2.1";
 
 pub const BUILTIN_MANIFEST: &str = include_str!("../assets/manifest.json");
 pub const BUILTIN_COMPONENTS: &str = include_str!("../assets/components.json");
@@ -128,7 +128,7 @@ fn default_install_dir() -> String {
 }
 
 /// 默认在线清单：用户自己的 GitHub 仓库。填仓库主页即可，客户端会自动展开成多路候选地址。
-pub const DEFAULT_MANIFEST_URL: &str = "https://github.com/dy377794249-png/qingzhuang-manifest";
+pub const DEFAULT_MANIFEST_URL: &str = "https://github.com/dy377794249-png/qingzhuang";
 
 /// 默认安装位置：D 盘新建的文件夹，所有通过轻装安装的软件与下载缓存都放这里
 pub const DEFAULT_INSTALL_DIR: &str = r"D:\QingZhuang";

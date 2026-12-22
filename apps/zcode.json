@@ -1,0 +1,20 @@
+{
+  "id": "zcode",
+  "name": "ZCode",
+  "vendor": "ZCode",
+  "category": "开发工具",
+  "version": "4.2.1",
+  "size": 227.8,
+  "installer": "nsis",
+  "silentArgs": [
+    "/S"
+  ],
+  "detect": {
+    "keyName": "",
+    "displayName": "ZCode"
+  },
+  "url": "https://cdn-zcode.z.ai/zcode/electron/releases/4.2.1/windows-x64/ZCode-4.2.1-win-x64.exe",
+  "homepage": "https://zcode.z.ai/cn",
+  "status": "verified",
+  "note": "官网首页 HTML 直接列了各版本直链，取最新 4.2.1（NSIS，227.8MB）；路径带版本号，换版本要改"
+}

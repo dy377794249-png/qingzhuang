@@ -1,0 +1,17 @@
+{
+  "id": "copybox",
+  "name": "CopyBox",
+  "vendor": "1Than499",
+  "category": "系统工具",
+  "version": "5.0.0",
+  "size": 4,
+  "installer": "portable",
+  "detect": {
+    "keyName": "",
+    "displayName": "CopyBox"
+  },
+  "url": "https://github.com/1Than499/CopyBox/releases/download/v5.0.0/CopyBox.exe",
+  "homepage": "https://github.com/1Than499/CopyBox",
+  "status": "verified",
+  "note": "绿色单文件，没有安装器：下载后放到固定目录并建快捷方式即可，卸载就是删目录"
+}
