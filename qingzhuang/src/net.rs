@@ -311,9 +311,7 @@ mod tests {
         let c =
             manifest_candidates("https://github.com/alice/my-store/blob/dev/data/manifest.json");
         assert_eq!(c.len(), 6);
-        let has_dev = |u: &str| {
-            u.contains("/dev/") || u.contains("@dev/") || u.contains("ref=dev")
-        };
+        let has_dev = |u: &str| u.contains("/dev/") || u.contains("@dev/") || u.contains("ref=dev");
         assert!(c.iter().all(|x| has_dev(&x.url)));
         assert!(!c.iter().any(|x| x.url.contains("/main/")
             || x.url.contains("@main/")
@@ -323,9 +321,8 @@ mod tests {
             "https://raw.githubusercontent.com/alice/my-store/main/manifest.json",
         );
         assert_eq!(r.len(), 6);
-        let has_main = |u: &str| {
-            u.contains("/main/") || u.contains("@main/") || u.contains("ref=main")
-        };
+        let has_main =
+            |u: &str| u.contains("/main/") || u.contains("@main/") || u.contains("ref=main");
         assert!(r.iter().all(|x| has_main(&x.url)));
     }
 
